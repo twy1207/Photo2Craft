@@ -14,12 +14,20 @@ MIN_ALIGNMENT = .9
 MAX_COVERAGE_LOSS = .003
 
 
-def project(points, yaw):
+def camera_axes(yaw):
     # GLB export maps TRELLIS (x, y, z) to (x, z, -y).
     a, b = radians(yaw), radians(ELEVATION)
     direction = np.array([sin(a) * cos(b), sin(b), cos(a) * cos(b)])
     right = np.array([cos(a), 0, -sin(a)])
-    up = np.cross(direction, right)
+    return direction, right, np.cross(direction, right)
+
+
+def clay_yaw(view):
+    return (196 - 45 * view) % 360
+
+
+def project(points, yaw):
+    direction, right, up = camera_axes(yaw)
     focal = RESOLUTION / (2 * tan(radians(FOV / 2)))
     factor = focal / (RADIUS - points @ direction)
     return RESOLUTION / 2 + np.stack((points @ right, -points @ up), axis=-1) * factor[..., None]
@@ -44,8 +52,11 @@ def clay_mask(path):
 
 
 def surface_quads(occupied):
+    return np.concatenate([quads for _, _, _, quads in exposed_quads(occupied)])
+
+
+def exposed_quads(occupied):
     padded = np.pad(occupied, 1)
-    quads = []
     for axis in range(3):
         other_axes = [i for i in range(3) if i != axis]
         for side in (0, 1):
@@ -55,8 +66,23 @@ def surface_quads(occupied):
             offsets = np.zeros((4, 3), dtype=int)
             offsets[:, axis] = side
             offsets[:, other_axes] = [[0, 0], [1, 0], [1, 1], [0, 1]]
-            quads.append(exposed[:, None, :] + offsets)
-    return np.concatenate(quads)
+            yield axis, side, exposed, exposed[:, None, :] + offsets
+
+
+def projected_faces(occupied, grid, yaw):
+    """Visible face records and their projected corners, in drawing order."""
+    camera, _, _ = camera_axes(yaw)
+    records, polygons, shades = [], [], []
+    for axis, side, cells, quads in exposed_quads(occupied):
+        world = grid.world_points(quads)
+        normal = grid.rotation[axis] * (1 if side else -1)
+        facing = (RADIUS * camera - world.mean(axis=1)) @ normal > 0
+        polygons.append(world[facing])
+        records.append(np.column_stack((np.tile([axis, side], (int(facing.sum()), 1)), cells[facing])))
+        shades.extend([abs(normal @ camera)] * int(facing.sum()))
+    world = np.concatenate(polygons)
+    order = np.argsort(world.mean(axis=1) @ camera, kind='stable')
+    return (np.concatenate(records)[order], project(world[order], yaw), np.asarray(shades)[order])
 
 
 def overlap(target, actual):
@@ -65,20 +91,17 @@ def overlap(target, actual):
     return float(intersection / union) if union else 0.0
 
 
-def review_clay(original, grid, vertices, faces, paths, front_yaw, *, protected=None):
-    result = {"removed": 0, "views": []}
+def clay_alignment(grid, vertices, faces, paths, front_yaw):
+    result = {"views": []}
     if not paths:
-        return original, result
+        return result, []
     if np.linalg.norm(vertices, axis=1).max() >= RADIUS - .1:
         raise ValueError("Clay와 비교하려면 같은 생성에서 받은 TRELLIS.2 GLB를 지정해 주세요.")
 
     result["camera"] = {"target": grid.viewer_target(), "radius": RADIUS * grid.scale, "fov": FOV}
-    points = np.argwhere(original)
-    centers = grid.world_points(points + .5)
-    votes = np.zeros(len(points), dtype=np.uint8)
     matched = []
     for index, path in paths.items():
-        yaw = (196 - 45 * index) % 360
+        yaw = clay_yaw(index)
         target = clay_mask(path)
         mesh_mask = raster_mask(project(vertices, yaw)[faces])
         fit = overlap(target, mesh_mask)
@@ -86,17 +109,29 @@ def review_clay(original, grid, vertices, faces, paths, front_yaw, *, protected=
                 "alignment": round(fit, 4), "matched": fit >= MIN_ALIGNMENT}
         result["views"].append(view)
         if view["matched"]:
-            expanded = Image.fromarray(target.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(3))
-            expanded = np.pad(np.asarray(expanded) > 0, 1)
-            pixels = np.clip(np.floor(project(centers, yaw)).astype(int), -1, RESOLUTION) + 1
-            votes += ~expanded[pixels[:, 1], pixels[:, 0]]
             matched.append((yaw, target, view))
 
     result["aligned_views"] = len(matched)
+    return result, matched
+
+
+def review_clay(original, grid, vertices, faces, paths, front_yaw, *, protected=None):
+    result, matched = clay_alignment(grid, vertices, faces, paths, front_yaw)
+    result["removed"] = 0
+    if len(matched) < 2:
+        return original, result
+    points = np.argwhere(original)
+    centers = grid.world_points(points + .5)
+    votes = np.zeros(len(points), dtype=np.uint8)
+    for yaw, target, _ in matched:
+        expanded = Image.fromarray(target.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(3))
+        expanded = np.pad(np.asarray(expanded) > 0, 1)
+        pixels = np.clip(np.floor(project(centers, yaw)).astype(int), -1, RESOLUTION) + 1
+        votes += ~expanded[pixels[:, 1], pixels[:, 0]]
     outside = points[votes >= 2]
     if protected is not None:
         outside = outside[~protected[tuple(outside.T)]]
-    if len(matched) < 2 or not len(outside) or len(outside) == len(points):
+    if not len(outside) or len(outside) == len(points):
         return original, result
 
     candidate = trim_connected(original, outside)

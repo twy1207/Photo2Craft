@@ -1,6 +1,39 @@
 import pytest
 
 
+def test_reviewed_roof_correction_smooths_the_plane_without_crossing_a_step():
+    np = pytest.importorskip('numpy')
+    from photo2craft.refine import apply_regions, surface_regions
+
+    shape = (25, 27, 24)
+    x, _ = np.indices((25, 24))
+    depth = 8.25 + .5 * x + 3 * (x >= 15)
+    levels = np.floor(depth + .25).astype(int)
+    levels[8, 10] += 1
+    original = np.arange(shape[1])[None, :, None] <= levels[:, None, :]
+    depths = {axis: [np.full(tuple(size for i, size in enumerate(shape) if i != axis), np.inf)
+                     for _ in range(2)] for axis in range(3)}
+    depths[1][1] = depth
+    regions = surface_regions(original, depths)
+    assert len(regions) == 1 and regions[0].kind == 'roof'
+
+    preserved, _ = apply_regions(original, depths, regions, set())
+    np.testing.assert_array_equal(preserved, original)
+    corrected, report = apply_regions(original, depths, regions, {1})
+    expected = original.copy()
+    expected[8, 13, 10] = False
+    np.testing.assert_array_equal(corrected, expected)
+    assert len(report['applied']) == 1
+
+
+def test_neutral_texture_colors_match_across_the_signed_lab_boundary():
+    np = pytest.importorskip('numpy')
+    from photo2craft.textures import match_colors
+
+    close_grays = np.array([[150, 150, 150], [150, 149, 150], [150, 151, 150]], dtype=np.uint8)
+    assert match_colors(close_grays).tolist() == ['stone_bricks'] * 3
+
+
 def test_roof_interpolation_keeps_the_edge_between_planes():
     np = pytest.importorskip("numpy")
     from photo2craft.surfaces import plane_targets

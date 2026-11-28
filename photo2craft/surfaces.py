@@ -209,15 +209,14 @@ def fit_connected_planes(depth, centers, fits, *, fill_roof=False):
     return centers, fits
 
 
-def plane_targets(depth, axis, side, shape):
-    """Return supported voxel boundaries, leaving small features and edges alone."""
-    radius = 3
+def plane_samples(depth, axis, side, shape, *, radius=3, include_base=False):
+    """Find grid columns supported by nearby samples from the same plane."""
     width = 2 * radius + 1
     if min(depth.shape) < width:
-        return np.empty((0, 2), dtype=int), np.empty(0, dtype=int)
+        return np.empty((0, 2), dtype=int), np.empty((0, 3))
     centers = np.argwhere(sliding_window_view(np.isfinite(depth), (width, width)).all(axis=(2, 3)))
     if not len(centers):
-        return centers, np.empty(0, dtype=int)
+        return centers, np.empty((0, 3))
     local = np.arange(-radius, radius + 1)
     x, y = np.meshgrid(local, local, indexing="ij")
     design = np.column_stack((x.ravel(), y.ravel(), np.ones(width ** 2)))
@@ -231,7 +230,7 @@ def plane_targets(depth, axis, side, shape):
     supported = weights.sum(axis=1) >= width ** 2 * .82
     centers, samples, weights = centers[supported] + radius, samples[supported], weights[supported]
     if not len(centers):
-        return centers, np.empty(0, dtype=int)
+        return centers, np.empty((0, 3))
     weighted = weights[:, :, None] * design
     normal = design.T @ weighted
     rhs = (weighted.transpose(0, 2, 1) @ samples[:, :, None])
@@ -254,19 +253,29 @@ def plane_targets(depth, axis, side, shape):
         supported &= np.max(np.abs(slopes), axis=1) <= .11
     else:
         supported &= np.max(np.abs(slopes), axis=1) <= 1.65
-        # Looking down also sees terraces and entry steps. Their borders belong to the base.
-        supported &= measured >= shape[axis] * .27
+        above_base = measured >= shape[axis] * .27
+        # A low top surface may be a patio or landing. Leave sloped fragments alone.
+        supported &= above_base | (include_base & (np.max(np.abs(slopes), axis=1) <= .1))
 
     flat = np.max(np.abs(slopes), axis=1) <= .1
     # Use the observed median on flat patches, even near an integer boundary.
     plane = fit[:, 2]
     plane[flat] = np.median(samples[flat], axis=1)
     slopes[flat] = 0
-    centers, fit = fit_connected_planes(depth, centers[supported], fit[supported], fill_roof=axis == 1 and bool(side))
+    return centers[supported], fit[supported]
+
+
+def block_levels(fit, axis_size, side):
     # A triangle can touch any point in a cell, including its high or low corner.
     extreme = fit[:, 2] + (.5 if side else -.5) * np.abs(fit[:, :2]).sum(axis=1)
-    target = np.clip(np.floor(extreme + 1e-8).astype(int), 0, shape[axis] - 1)
-    return centers, target
+    return np.clip(np.floor(extreme + 1e-8).astype(int), 0, axis_size - 1)
+
+
+def plane_targets(depth, axis, side, shape):
+    """Return supported voxel boundaries, leaving small features and edges alone."""
+    centers, fit = plane_samples(depth, axis, side, shape)
+    centers, fit = fit_connected_planes(depth, centers, fit, fill_roof=axis == 1 and bool(side))
+    return centers, block_levels(fit, shape[axis], side)
 
 
 def edge_runs(edges):
@@ -361,18 +370,23 @@ def fill_wall_footings(occupied, depth, *, contact=None, excluded=None):
 
 
 def align_boundary(occupied, depth, axis, side, shape, *, excluded=None):
-    projected = np.moveaxis(occupied, axis, -1)
     centers, targets = plane_targets(depth, axis, side, shape)
+    move_boundary(occupied, axis, side, centers, targets, excluded=excluded)
+
+
+def move_boundary(occupied, axis, side, centers, targets, *, excluded=None):
     if not len(centers):
         return
+    projected = np.moveaxis(occupied, axis, -1)
+    axis_size = occupied.shape[axis]
     rays = projected[tuple(centers.T)]
-    extents = rays.argmax(axis=1) if not side else shape[axis] - 1 - rays[:, ::-1].argmax(axis=1)
+    extents = rays.argmax(axis=1) if not side else axis_size - 1 - rays[:, ::-1].argmax(axis=1)
     distance = np.abs(extents - targets)
     limit = 2 if axis == 1 and side else 1
     change = rays.any(axis=1) & (distance > 0) & (distance <= limit)
     centers, targets, extents = centers[change], targets[change], extents[change]
     shave = targets < extents if side else targets > extents
-    layers = np.arange(shape[axis])
+    layers = np.arange(axis_size)
     between = (layers >= np.minimum(extents, targets)[:, None]) & (layers <= np.maximum(extents, targets)[:, None])
     updated = rays[change]
     updated[between] = np.broadcast_to(~shave[:, None], between.shape)[between]

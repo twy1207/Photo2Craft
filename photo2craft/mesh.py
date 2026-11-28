@@ -75,10 +75,18 @@ def triangle_cube_overlap(triangles, edges, normals):
 
 
 def voxelize(vertices, faces, shape):
+    occupied = np.zeros(tuple(shape), dtype=bool)
+    for cells, _ in triangle_hits(vertices, faces, shape):
+        occupied[tuple(cells.T)] = True
+    return occupied
+
+
+def triangle_hits(vertices, faces, shape):
     triangles = vertices[faces]
     edges = np.roll(triangles, -1, axis=1) - triangles
     normals = np.cross(edges[:, 0], edges[:, 1])
     valid = (normals * normals).sum(axis=1) > EPSILON**2
+    face_ids = np.flatnonzero(valid)
     triangles, edges, normals = triangles[valid], edges[valid], normals[valid]
 
     lower = np.clip(np.floor(triangles.min(axis=1)).astype(int), 0, shape - 1)
@@ -86,7 +94,6 @@ def voxelize(vertices, faces, shape):
     sizes = upper - lower + 1
     counts = sizes.prod(axis=1)
     offsets = np.concatenate(([0], np.cumsum(counts)))
-    occupied = np.zeros(tuple(shape), dtype=bool)
     first = 0
     while first < len(triangles):
         stop = np.searchsorted(offsets, offsets[first] + CANDIDATES_PER_BATCH, side="right") - 1
@@ -100,29 +107,35 @@ def voxelize(vertices, faces, shape):
             local_index % z_size,
         ))
         centered = triangles[indices] - (cells + 0.5)[:, None, :]
-        hits = cells[triangle_cube_overlap(centered, edges[indices], normals[indices])]
-        occupied[tuple(hits.T)] = True
+        hits = triangle_cube_overlap(centered, edges[indices], normals[indices])
+        yield cells[hits], face_ids[indices[hits]]
         first = stop
-    return occupied
 
 
-def build_from_grid(occupied):
+def build_from_grid(occupied, materials=None):
     points = [tuple(point) for point in np.argwhere(occupied).tolist()]
     if not points:
         raise ValueError("GLB에서 채워진 블록을 찾지 못했습니다.")
-    return Build(dict.fromkeys(points, "white_concrete"), dict.fromkeys(points, "mesh"), {}, [])
+    blocks = (dict.fromkeys(points, 'white_concrete') if materials is None
+              else {point: str(materials[point]) for point in points})
+    return Build(blocks, dict.fromkeys(points, 'mesh'), {}, [])
 
 
-def load_geometry(path):
+def load_mesh(path, *, materials=False):
     import trimesh
 
     verify_glb(path)
     try:
-        mesh = trimesh.load_scene(path, process=False, skip_materials=True).to_mesh()
+        mesh = trimesh.load_scene(path, process=False, skip_materials=not materials).to_mesh()
     except (TypeError, ValueError, IndexError, KeyError, OSError) as exc:
         raise ValueError(f"GLB 삼각형을 읽지 못했습니다 ({type(exc).__name__}).") from None
     if not len(mesh.faces) or not np.isfinite(mesh.vertices).all():
         raise ValueError("GLB에 유효한 삼각형이 없습니다.")
+    return mesh
+
+
+def load_geometry(path):
+    mesh = load_mesh(path)
     return mesh.vertices, mesh.faces
 
 
@@ -146,13 +159,7 @@ def polish_blocks(original, positions, vertices, faces, grid, clay_paths, front_
     }
 
 
-def write_review(mesh: Path, out: Path, *, photo=None, clay=None, front_yaw=0, extent=48):
-    if out.exists():
-        raise ValueError("새 출력 폴더를 지정해 주세요.")
-    vertices, faces = load_geometry(mesh)
-    positions, grid = grid_coordinates(vertices, front_yaw, extent)
-    original = voxelize(positions, faces, grid.size)
-    original_build = build_from_grid(original)
+def clay_images(clay):
     clay_paths = {}
     if clay is not None:
         if not clay.is_dir():
@@ -165,6 +172,17 @@ def write_review(mesh: Path, out: Path, *, photo=None, clay=None, front_yaw=0, e
                     break
         if not clay_paths:
             raise ValueError("Clay 폴더에서 비교할 JPEG를 찾지 못했습니다.")
+    return clay_paths
+
+
+def write_review(mesh: Path, out: Path, *, photo=None, clay=None, front_yaw=0, extent=48):
+    if out.exists():
+        raise ValueError("새 출력 폴더를 지정해 주세요.")
+    vertices, faces = load_geometry(mesh)
+    positions, grid = grid_coordinates(vertices, front_yaw, extent)
+    original = voxelize(positions, faces, grid.size)
+    original_build = build_from_grid(original)
+    clay_paths = clay_images(clay)
 
     polished, comparison = polish_blocks(original, positions, vertices, faces, grid, clay_paths, front_yaw)
     changed = any(comparison["correction"].values())

@@ -78,6 +78,20 @@ def main():
     v.add_argument('--clay', type=Path)
     v.add_argument('--extent', type=int, default=48)
     v.add_argument('--front-yaw', type=float, default=0)
+    prepare = sub.add_parser('prepare-mesh-review', help='save the block draft and Clay review panels')
+    prepare.add_argument('mesh', type=Path)
+    prepare.add_argument('--photo', required=True, type=Path)
+    prepare.add_argument('--clay', required=True, type=Path)
+    prepare.add_argument('--out', required=True, type=Path)
+    prepare.add_argument('--extent', type=int, default=48)
+    prepare.add_argument('--front-yaw', type=float, default=0)
+    finish = sub.add_parser('finish-mesh-review', help='apply Gemini review and save a final block result')
+    finish.add_argument('directory', type=Path)
+    finish.add_argument('--response', type=Path, help='replay a saved Gemini REST response offline')
+    finish.add_argument('--windows', action='store_true', help='also transfer visible windows from the source photo')
+    finish.add_argument('--photo-layout', action='store_true', help='use photo-led materials and straight wall-grid windows')
+    finish.add_argument('--window-view', type=int, choices=range(8), action='append',
+                        help='restrict window alignment to a given Clay view, repeatable')
     m = sub.add_parser('generate-mesh', help='generate a GLB and Clay views with TRELLIS.2 ZeroGPU')
     m.add_argument('photo', type=Path)
     m.add_argument('--out', type=Path, required=True)
@@ -85,6 +99,7 @@ def main():
     m.add_argument('--resolution', choices=RESOLUTIONS, default=DEFAULT_RESOLUTION)
     auth = sub.add_parser('trellis-auth', help='save Hugging Face tokens in a local file')
     auth.add_argument('--list', dest='list_only', action='store_true', help='show how many tokens are saved')
+    sub.add_parser('gemini-auth', help='save a free Gemini API key in the project local directory')
     args = parser.parse_args()
     try:
         if args.command == 'serve':
@@ -100,9 +115,26 @@ def main():
         elif args.command == 'generate-mesh':
             from .trellis import generate_mesh
             generate_mesh(args.photo, args.out, args.token_config, resolution=args.resolution)
+        elif args.command in ('prepare-mesh-review', 'finish-mesh-review'):
+            try:
+                from .surface_review import finish_review, prepare_review
+                if args.command == 'prepare-mesh-review':
+                    prepare_review(args.mesh, args.out, photo=args.photo, clay=args.clay,
+                                   extent=args.extent, front_yaw=args.front_yaw)
+                elif args.photo_layout:
+                    from .photo_layout import finish_photo_layout
+                    finish_photo_layout(args.directory, response_path=args.response, views=args.window_view)
+                else:
+                    views = args.window_view or ([] if args.windows else None)
+                    finish_review(args.directory, response_path=args.response, window_views=views)
+            except ImportError:
+                raise ValueError('GLB 변환 의존성을 설치해 주세요 (pip install -e ".[mesh]").') from None
         elif args.command == 'trellis-auth':
             from .trellis_auth import manage_tokens
             manage_tokens(list_only=args.list_only)
+        elif args.command == 'gemini-auth':
+            from .gemini_auth import save_review_key
+            save_review_key()
         elif args.command == 'analyze':
             from .analyze import analyze
             plan = analyze(args.photo, args.out, args.model, args.requirements)

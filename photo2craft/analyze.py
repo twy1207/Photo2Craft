@@ -17,7 +17,7 @@ from .model import Plan, parse_plan_json
 
 
 def read_plan(response: dict, model_type=None):
-    candidate = response.get('candidates', [{}])[0]
+    candidate = (response.get('candidates') or [{}])[0]
     if candidate.get('finishReason') != 'STOP':
         raise ValueError('model did not finish normally; see the saved response')
     content = ''.join(p.get('text', '') for p in candidate.get('content', {}).get('parts', []) if not p.get('thought'))
@@ -51,6 +51,15 @@ def api_schema(model_type=Plan):
         return out
 
     return simplify(schema)
+
+
+def generate_content(payload, model, key):
+    request = urllib.request.Request(
+        f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
+        data=json.dumps(payload).encode(),
+        headers={'Content-Type': 'application/json', 'x-goog-api-key': key}, method='POST')
+    with urllib.request.urlopen(request, timeout=150) as response:
+        return json.loads(response.read())
 
 
 def analyze(photo: Path, out: Path, model: str, requirements: str, base_plan: Path | None = None):
@@ -105,14 +114,9 @@ def analyze(photo: Path, out: Path, model: str, requirements: str, base_plan: Pa
     (out/'input.jpg').write_bytes(photo_bytes)
     if baseline is not None:
         (out/'baseline.json').write_bytes(baseline_bytes)
-    request = urllib.request.Request(
-        f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
-        data=json.dumps(payload).encode(),
-        headers={'Content-Type': 'application/json', 'x-goog-api-key': key}, method='POST')
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(request, timeout=150) as response:
-            result = json.loads(response.read())
+        result = generate_content(payload, model, key)
         save('response.json', result)
         meta.update(status='response_received', elapsed_seconds=round(time.monotonic()-started, 2),
                     model_version=result.get('modelVersion'), usage=result.get('usageMetadata'))

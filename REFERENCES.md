@@ -22,7 +22,7 @@ Clay 시점을 맞출 때 공식 TRELLIS.2 코드의 카메라 배치와 GLB 축
 
 | 항목 | 역할 | 출처·라이선스 |
 |---|---|---|
-| Gemini API | 동봉 예제의 건축 계획을 만든 초기 실험 | [구조화 출력](https://aistudio.google.com/docs/structured-output), [약관](https://ai.google.dev/gemini-api/terms) |
+| Gemini API | 초기 건축 계획 실험과 GLB 보정·재질 검토 | [구조화 출력](https://aistudio.google.com/docs/structured-output), [모델 요금표](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite), [약관](https://ai.google.dev/gemini-api/terms) |
 | rembg 2.0.88 | 슈뢰더 사진의 로컬 배경 제거 비교 | [rembg MIT](https://github.com/danielgatis/rembg/blob/main/LICENSE.txt), [U²-Net 원본 코드 Apache-2.0](https://github.com/xuebinqin/U-2-Net/blob/master/LICENSE), [BiRefNet Lite 모델 카드 MIT](https://huggingface.co/ZhengPeng7/BiRefNet_lite) |
 
 ## 사진

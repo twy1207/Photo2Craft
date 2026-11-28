@@ -139,7 +139,14 @@ class ExampleCatalog:
             if not isinstance(scene, dict) or scene.get('format') != 'photo2craft-blocks-v1' or not scene.get('blocks'):
                 raise ValueError('블록 데이터 형식을 확인할 수 없습니다.')
             source = 'TRELLIS.2 GLB' if credit else 'GLB'
-            notes = [f'{source}의 표면을 흰색 콘크리트 블록으로 옮겼습니다.']
+            notes = [f'{source}의 텍스처를 마인크래프트 블록으로 매칭했습니다.' if report.get('texture_sampled')
+                     else f'{source}의 표면을 흰색 콘크리트 블록으로 옮겼습니다.']
+            if version == 'after' and report.get('photo_layout'):
+                notes = ['원본 사진을 기준으로 부위별 재질과 직선 창틀을 배치했습니다.']
+            if version == 'after' and report.get('gemini', {}).get('source') == 'api':
+                notes.append('Gemini가 검토한 최종 결과입니다.')
+            if version == 'after' and (windows := report.get('windows', {}).get('applied')):
+                notes.append(f'원본 사진에서 창문 {len(windows)}개를 옮겼습니다.')
             correction = report.get('correction')
             if version == 'after' and correction and any(correction.values()):
                 notes.append(f"자동 보정에서 블록 {correction['added']}개를 추가하고 {correction['removed']}개를 제거했습니다.")

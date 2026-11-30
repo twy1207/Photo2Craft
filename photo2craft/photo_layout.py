@@ -1,6 +1,5 @@
 """Build photo-led wall details and uniform materials on a measured block grid."""
 from base64 import b64encode
-from collections import defaultdict
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -12,7 +11,7 @@ from urllib.error import HTTPError
 
 import numpy as np
 from PIL import Image, ImageDraw
-from pydantic import Field, StrictInt, field_validator, model_validator
+from pydantic import Field, StrictInt, ValidationError, ValidationInfo, field_validator, model_validator
 
 from .analyze import api_schema, generate_content, read_plan
 from .clay import RESOLUTION, clay_yaw, project
@@ -24,33 +23,76 @@ from .refine import SurfaceRegion, apply_regions, numbered_view
 from .surface_review import GEMINI_MODEL, JOB_FORMAT, draft_materials, load_grid, write_json
 from .surfaces import exposed_levels, move_boundary, surface_steps
 from .topology import keeps_connections
-from .windows import Coordinate, candidate_walls, wall_panel, window_preview
+from .windows import Coordinate, candidate_walls, visible_face_ids, wall_faces, wall_panel, window_preview
+
+
+WindowBounds = tuple[Coordinate, Coordinate, Coordinate, Coordinate]
 
 
 class PhotoWindow(Model):
     name: str = Field(min_length=1, max_length=48)
     feature: Literal['window', 'door', 'opaque_panel'] = 'window'
     shape: Literal['rectangle', 'rises_left', 'rises_right']
-    bounds: tuple[Coordinate, Coordinate, Coordinate, Coordinate]
+    bounds: WindowBounds
     row: StrictInt | None = None
+    glazing_bounds: WindowBounds | None = None
+    frame_material: Material | None = None
 
     @field_validator('shape', mode='before')
     @classmethod
     def normalize_rectangle(cls, value):
         return 'rectangle' if value == 'rect' else value
 
+    @field_validator('glazing_bounds', 'frame_material', mode='wrap')
+    @classmethod
+    def keep_valid_style(cls, value, handler):
+        try:
+            return handler(value)
+        except ValidationError:
+            return None
+
     @model_validator(mode='after')
     def validate_bounds(self):
         left, bottom, right, top = self.bounds
         if left >= right or bottom >= top:
             raise ValueError('window bounds must be ordered left, bottom, right, top')
+        if self.frame_material == 'glass':
+            self.frame_material = None
+        if self.glazing_bounds is not None:
+            x0, y0, x1, y1 = self.glazing_bounds
+            if self.shape != 'rectangle' or not (left <= x0 < x1 <= right and bottom <= y0 < y1 <= top):
+                self.glazing_bounds = None
         return self
 
 
 class PhotoWall(Model):
     wall: StrictInt
     material: Material
-    windows: list[PhotoWindow] = Field(max_length=16)
+    windows: list[PhotoWindow]
+
+    @field_validator('windows', mode='before')
+    @classmethod
+    def keep_valid_windows(cls, value, info: ValidationInfo):
+        if info.context is None:
+            return value
+        skipped = info.context['skipped_windows']
+        wall = info.data.get('wall')
+        if not isinstance(value, list):
+            skipped.append({'wall': wall, 'reason': 'invalid_window_list'})
+            return []
+
+        valid = []
+        for index, proposal in enumerate(value, 1):
+            try:
+                valid.append(PhotoWindow.model_validate(proposal))
+            except ValidationError as exc:
+                errors = exc.errors(include_context=False, include_input=False, include_url=False)
+                fields = sorted({str(error['loc'][0]) if error['loc'] else 'bounds' for error in errors})
+                name = proposal.get('name') if isinstance(proposal, dict) else None
+                skipped.append({'wall': wall, 'index': index,
+                                'name': name if isinstance(name, str) else f'window {index}',
+                                'reason': 'invalid_window_proposal', 'fields': fields})
+        return valid
 
 
 class RoofMaterial(Model):
@@ -138,13 +180,28 @@ def align_facades(occupied, walls, depths):
     return result
 
 
-def grouped_sills(windows):
-    rows = defaultdict(list)
-    for window in windows:
-        if window.row is not None and window.shape == 'rectangle':
-            rows[window.row].append(window.bounds)
-    return {row: tuple(np.rint(np.median(np.array(bounds)[:, [1, 3]], axis=0)).astype(int))
-            for row, bounds in rows.items()}
+def grouped_sills(windows, wall):
+    # A row hint marks a candidate for alignment. Its measured heights locate the row.
+    tolerance = 1000 / (wall.bounds[3] - wall.bounds[2])
+    rows = []
+    for index, window in sorted(enumerate(windows), key=lambda entry: entry[1].bounds[1]):
+        if window.row is None or window.shape != 'rectangle':
+            continue
+        left, bottom, right, top = window.bounds
+        for group in rows:
+            if all(abs(bottom - other[1]) <= tolerance and abs(top - other[3]) <= tolerance
+                   and min(right, other[2]) <= max(left, other[0]) for _, other in group):
+                group.append((index, window.bounds))
+                break
+        else:
+            rows.append([(index, window.bounds)])
+
+    aligned = {}
+    for group in rows:
+        if len(group) > 1:
+            limits = tuple(np.rint(np.median([(bounds[1], bounds[3]) for _, bounds in group], axis=0)).astype(int))
+            aligned.update((index, limits) for index, _ in group)
+    return aligned
 
 
 def window_grid(window, wall, row=None):
@@ -166,6 +223,18 @@ def window_grid(window, wall, row=None):
         if (window.shape == 'rises_left') != wall.reverse_u:
             rise = rise[::-1]
         mask = np.arange(height)[None] <= rise[:, None]
+    cells = np.argwhere(mask) + (x0, v0)
+    if window.glazing_bounds is not None:
+        # Keep the glazing proportions when an opening snaps to a shared sill.
+        origin, limit = np.asarray(window.bounds).reshape(2, 2)
+        relative = (np.asarray(window.glazing_bounds).reshape(2, 2) - origin) / (limit - origin)
+        if wall.reverse_u:
+            relative[:, 0] = 1 - relative[::-1, 0]
+        gx0, gy0, gx1, gy1 = np.rint(relative * (width, height)).astype(int).ravel()
+        if gx0 < gx1 and gy0 < gy1:
+            interior = np.zeros_like(mask)
+            interior[gx0:gx1, gy0:gy1] = True
+            return cells, interior[mask]
     padding = np.pad(mask, 1)
     interior = (padding[:-2, 1:-1] & padding[2:, 1:-1] & padding[1:-1, :-2] & padding[1:-1, 2:]) & mask
     if not interior.any() and window.shape != 'rectangle':
@@ -176,7 +245,7 @@ def window_grid(window, wall, row=None):
         interior[:, 1:-1] = True
     elif not interior.any():
         interior[:] = True
-    return np.argwhere(mask) + (x0, v0), interior[mask]
+    return cells, interior[mask]
 
 
 def apply_photo_layout(original, depths, regions, walls, roofs, layout):
@@ -218,40 +287,52 @@ def apply_photo_layout(original, depths, regions, walls, roofs, layout):
     before_windows = colors.copy()
     claimed = np.zeros_like(occupied)
     applied, skipped, panels = [], [], []
+    proposals, wall_surfaces = [], {}
     for description in layout.walls:
         wall = walls[description.wall]
-        windows = [window for window in description.windows if window.feature == 'opaque_panel'
-                   or (window.feature == 'window' and window.name.casefold() not in {'door', 'panel', 'opaque_panel'})]
-        rows = grouped_sills(windows)
-        for window in windows:
-            record = {'name': window.name, 'wall': description.wall, 'view': wall.view, 'shape': window.shape}
-            try:
-                cells, glass = window_grid(window, wall, rows.get(window.row) if window.shape == 'rectangle' else None)
-                if window.feature == 'opaque_panel':
-                    glass[:] = False
-                levels = wall_columns(occupied, wall)[tuple(cells.T)]
-                target = facade_level(occupied, wall)
-                if np.any((levels < 0) | (np.abs(levels - target) > 1)):
-                    raise ValueError('window_leaves_wall')
-                coords = wall_blocks(cells, wall, target)
-                key = tuple(coords.T)
-                shared = claimed[key]
-                if (shared & (glass | (colors[key] == 'glass'))).any():
-                    raise ValueError('window_overlaps_another')
-                candidate = occupied.copy()
-                move_boundary(candidate, wall.axis, wall.side, cells[:, ::-1] if wall.axis == 0 else cells,
-                              np.full(len(cells), target))
-                if not keeps_connections(occupied, candidate):
-                    raise ValueError('window_breaks_surface')
-            except ValueError as exc:
-                skipped.append({**record, 'reason': str(exc)})
+        windows = []
+        for window in description.windows:
+            label = window.name.casefold().rstrip('0123456789').replace('_', ' ').replace('-', ' ').split()
+            non_window_label = label in (['panel'], ['opaque', 'panel']) or (label and label[-1] in {'door', 'doors'})
+            if window.feature == 'door' or (window.feature == 'window' and non_window_label):
+                skipped.append({'name': window.name, 'wall': description.wall, 'view': wall.view,
+                                'shape': window.shape, 'reason': 'not_a_window'})
                 continue
-            occupied = candidate
-            claimed[key] = True
-            colors[key] = np.where(glass, 'glass', 'black_concrete')
-            placed = panels if window.feature == 'opaque_panel' else applied
-            placed.append({**record, 'grid_bounds': [*cells.min(axis=0).tolist(), *cells.max(axis=0).tolist()],
-                           'plane': target, 'glass_blocks': int(glass.sum()), 'frame_blocks': int((~glass & ~shared).sum())})
+            windows.append(window)
+        rows = grouped_sills(windows, wall)
+        proposals.extend((description.wall, window, rows.get(index)) for index, window in enumerate(windows))
+        wall_surfaces[description.wall] = wall_columns(occupied, wall), facade_level(occupied, wall)
+
+    # Glazing claims the surface before any opaque panels sharing the opening.
+    for number, window, row in sorted(proposals, key=lambda proposal: proposal[1].feature == 'opaque_panel'):
+        wall = walls[number]
+        surface, target = wall_surfaces[number]
+        record = {'name': window.name, 'wall': number, 'view': wall.view, 'shape': window.shape}
+        panel = window.feature == 'opaque_panel'
+        try:
+            cells, glass = window_grid(window, wall, row)
+            if panel:
+                glass[:] = False
+            levels = surface[tuple(cells.T)]
+            inward = (target - levels) if wall.side else (levels - target)
+            near = np.abs(inward) <= 1
+            if np.any((levels < 0) | ~(near | (glass & (inward == 2)))) or not near.any():
+                raise ValueError('window_leaves_wall')
+            key = tuple(wall_blocks(cells, wall, levels).T)
+            shared = claimed[key]
+            if (shared & (glass | (colors[key] == 'glass'))).any():
+                raise ValueError('window_overlaps_another')
+        except ValueError as exc:
+            skipped.append({**record, 'reason': str(exc)})
+            continue
+        claimed[key] = True
+        frame = window.frame_material or 'black_concrete'
+        colors[key] = np.where(shared, colors[key], np.where(glass, 'glass', frame))
+        placed = panels if panel else applied
+        placed.append({**record, 'grid_bounds': [*cells.min(axis=0).tolist(), *cells.max(axis=0).tolist()],
+                       'plane': target, 'frame_material': frame, 'glass_blocks': int(glass.sum()),
+                       'recessed_glass_blocks': int((glass & (inward > 0)).sum()),
+                       'frame_blocks': int((~glass & ~shared).sum())})
     return occupied, before_windows, colors, {'applied': applied, 'panels': panels, 'skipped': skipped}, surface_report
 
 
@@ -261,7 +342,7 @@ def image_part(image):
     return {'inlineData': {'mimeType': 'image/jpeg', 'data': b64encode(buffer.getvalue()).decode('ascii')}}
 
 
-def front_wall_panel(clay, wall, grid, number):
+def front_wall_panel(clay, wall, grid, number, visible):
     u0, u1, y0, y1 = wall.bounds
     scale = 420 / max(u1-u0, y1-y0)
     w, h = round((u1-u0) * scale), round((y1-y0) * scale)
@@ -275,12 +356,17 @@ def front_wall_panel(clay, wall, grid, number):
     points[..., 2 - wall.axis] = uu
     points[..., wall.axis] = wall.level + wall.side
     source = np.asarray(clay.convert('RGB'))
-    pixels = project(grid.world_points(points), clay_yaw(wall.view)) / RESOLUTION
-    ix = np.clip(np.rint(pixels[..., 0] * (source.shape[1] - 1)).astype(int), 0, source.shape[1] - 1)
-    iy = np.clip(np.rint(pixels[..., 1] * (source.shape[0] - 1)).astype(int), 0, source.shape[0] - 1)
+    pixels = project(grid.world_points(points), clay_yaw(wall.view))
+    ix = np.clip(np.rint(pixels[..., 0] * (source.shape[1] - 1) / RESOLUTION).astype(int), 0, source.shape[1] - 1)
+    iy = np.clip(np.rint(pixels[..., 1] * (source.shape[0] - 1) / RESOLUTION).astype(int), 0, source.shape[0] - 1)
+    ids, faces = visible
+    sx, sy = np.clip(np.rint(pixels).astype(int), 0, RESOLUTION - 1).transpose(2, 0, 1)
+    supported = wall_faces(wall, faces)[ids[sy, sx]] & ((pixels >= 0) & (pixels < RESOLUTION)).all(axis=-1)
+    wall_image = source[iy, ix]
+    wall_image[~supported] = wall_image[~supported] // 4 + 40
     left, top = 46, 30
     panel = Image.new('RGB', (w + left + 22, h + top + 28), '#192026')
-    panel.paste(Image.fromarray(source[iy, ix]), (left, top))
+    panel.paste(Image.fromarray(wall_image), (left, top))
     draw = ImageDraw.Draw(panel)
     draw.text((left, 8), f'Wall W{number} | local grid coordinates', fill='white')
     for tick in (0, 250, 500, 750, 1000):
@@ -306,6 +392,8 @@ def request_photo_layout(directory, original, grid, views, walls, roofs, texture
         'The numbered wall panels each have a separate front-facing image and numeric grid. Locate windows '
         'in the original photo first, then match them to the correct wall panel. Keep windows on neighboring '
         'walls separate even when they touch in the photo. Use a separate walls entry for each matched wall. '
+        'Dimmed pixels in each grid show geometry outside the selected wall plane. Count the windows in each '
+        'visible photo row and match them in left-to-right order on that wall. Keep windows on different floors separate. '
         'Return straight rectangular windows with bounds [left, bottom, right, top], in local wall units 0 to 1000. '
         'Read bounds from the axes on the individual W panel, with X increasing right and Y increasing upward. '
         'The bounds are local to each panel. Use outer frame bounds. Use rises_right or rises_left only '
@@ -313,12 +401,18 @@ def request_photo_layout(directory, original, grid, views, walls, roofs, texture
         'The only allowed shape values are the exact strings rectangle, rises_left, and rises_right. '
         'Include only architectural window openings seen in the original photo. Set feature to window for glass. '
         'Exclude exterior entrance doors, joints, and openings visible only in Clay. '
+        'Keep the entire continuous glass surface together even when furniture, curtains, or reflections are visible behind it. '
+        'Indoor objects do not define separate window, frame, wall, or opaque-panel colors. '
         'Count a continuous frame as one opening, even when divided into two or more glass panes by narrow mullions. '
+        'For a rectangular window, give glazing_bounds as the inner glass rectangle in the same wall coordinates. '
+        'Use the full outer bounds for glazing only when the glazing is frameless. Use null if the inner bounds '
+        'are unclear or the shape is triangular. Give frame_material as the visible frame finish from the block palette, '
+        'or null if no frame is visible. '
         'Return the entire upper triangular opening as one triangle and the entire tall glazing beneath it as one '
         'rectangle when visible. The rectangle and triangle often have matching horizontal bounds. '
-        'Separate glass groups across broad, dark solid divisions. A dark opaque section within the same continuous '
-        'window frame can be returned as feature opaque_panel with the same row as its adjoining glass groups. '
-        'If multiple rectangular windows have the same photo sill and top, give them the same row integer. '
+        'Separate glazing only at visible structural divisions. Use opaque_panel for a permanent exterior solid section '
+        'of a window assembly and give its finish as frame_material. Keep its bounds separate from the glazing. '
+        'Use the same row integer only for side-by-side windows at the same sill and top in that wall grid. '
         'Use null row for standalone windows. Use [] for roof overrides if all roofs share a finish.'
     )
     parts = [{'text': prompt}, {'inlineData': {'mimeType': 'image/jpeg',
@@ -331,11 +425,12 @@ def request_photo_layout(directory, original, grid, views, walls, roofs, texture
         shown = [(number, wall) for number, wall in walls.items() if wall.view == view]
         if shown:
             parts.append({'text': f'Clay view {view}. Labeled wall IDs: {[number for number, _ in shown]}.'})
+            visible = visible_face_ids(original, grid, clay_yaw(view))
             with Image.open(directory / 'clay' / f'view-{view:02d}.jpg') as clay:
                 parts.append(image_part(wall_panel(clay, shown)))
                 for number, wall in shown:
                     parts.append({'text': f'Wall W{number} grid alone. Read window bounds for wall {number} here.'})
-                    parts.append(image_part(front_wall_panel(clay, wall, grid, number)))
+                    parts.append(image_part(front_wall_panel(clay, wall, grid, number, visible)))
     numbered, roof_ids = numbered_view(original, sections, grid, clay_yaw(views[0]))
     parts.append({'text': f'This block view labels roof sections with IDs {roof_ids}.'})
     parts.append(image_part(numbered))
@@ -352,6 +447,24 @@ def request_photo_layout(directory, original, grid, views, walls, roofs, texture
         raise ValueError(f'Gemini HTTP {exc.code}. 검토 초안이 저장되어 있습니다.') from None
     except OSError:
         raise ValueError('Gemini에 연결할 수 없습니다. 검토 초안이 저장되어 있습니다.') from None
+
+
+def read_photo_layout(response, walls):
+    skipped = []
+    layout = read_plan(response, PhotoLayout, context={'skipped_windows': skipped})
+    by_wall = {}
+    for description in layout.walls:
+        if description.wall not in walls:
+            skipped.extend({'wall': description.wall, 'name': window.name, 'shape': window.shape,
+                            'reason': 'unknown_window_wall'} for window in description.windows)
+        elif description.wall in by_wall:
+            by_wall[description.wall].windows.extend(description.windows)
+        else:
+            by_wall[description.wall] = description
+    for proposal in skipped:
+        if proposal['wall'] in walls:
+            proposal['view'] = walls[proposal['wall']].view
+    return layout.model_copy(update={'walls': list(by_wall.values())}), skipped
 
 
 def finish_photo_layout(directory, *, response_path=None, views=None):
@@ -372,22 +485,25 @@ def finish_photo_layout(directory, *, response_path=None, views=None):
     texture = draft_materials(mesh, grid)
     walls, roofs = measured_walls(original, grid, views), roof_sections(original)
     pending = directory / 'photo-layout-response.json'
-    if response_path is not None:
-        response = json.loads(response_path.read_text(encoding='utf-8-sig'))
-    elif pending.is_file():
-        saved = json.loads(pending.read_text(encoding='utf-8'))
-        if saved.get('views') != views:
+    if response_path is not None or pending.is_file():
+        saved = json.loads((response_path or pending).read_text(encoding='utf-8-sig'))
+        if not isinstance(saved, dict):
+            raise ValueError('저장된 Gemini 응답 형식이 올바르지 않습니다.')
+        if 'response' in saved and saved.get('views') != views:
             raise ValueError('기존 Gemini 응답을 받은 Clay 시점으로 다시 실행해 주세요.')
-        response = saved['response']
+        response = saved.get('response', saved)
+        source = 'replay'
     else:
         response = request_photo_layout(directory, original, grid, views, walls, roofs, texture)
+        source = 'api'
         with TemporaryDirectory(prefix='.photo-layout-response-', dir=directory) as work:
             saved = Path(work) / pending.name
             write_json(saved, {'views': views, 'response': response})
             saved.replace(pending)
-    layout = read_plan(response, PhotoLayout)
+    layout, invalid = read_photo_layout(response, walls)
     final, before_windows, colors, windows, report = apply_photo_layout(original, depths, regions, walls, roofs, layout)
     windows['views'] = views
+    windows['skipped'][:0] = invalid
     before, after = build_from_grid(original, texture), build_from_grid(final, colors)
     with TemporaryDirectory(prefix='.photo-layout-', dir=directory) as work:
         stage = Path(work) / 'result'
@@ -400,7 +516,7 @@ def finish_photo_layout(directory, *, response_path=None, views=None):
         write_json(stage / 'mesh-review.json', {
             **job, 'format': REVIEW_FORMAT, 'photo': 'photo.jpg', 'size': grid.size.tolist(),
             'before_count': len(before.blocks), 'after_count': len(after.blocks),
-            'gemini': {'source': 'replay' if response_path else 'api', **report}, 'windows': windows,
+            'gemini': {'source': source, **report}, 'windows': windows,
             'photo_layout': layout.model_dump(mode='json'),
             'correction': {'added': int(np.count_nonzero(final & ~original)),
                            'removed': int(np.count_nonzero(original & ~final))},
@@ -408,4 +524,4 @@ def finish_photo_layout(directory, *, response_path=None, views=None):
         window_preview(directory / 'photo.jpg', directory / 'clay', final, grid, before_windows, colors,
                        windows).save(stage / 'windows-preview.jpg', quality=94)
         stage.rename(out)
-    print(f'사진 기준 배치 - 창문 {len(windows["applied"])}개 적용, {out}')
+    print(f'사진 기준 배치 - 창문 {len(windows["applied"])}개 적용, {len(windows["skipped"])}개 보류, {out}')

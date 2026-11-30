@@ -16,12 +16,12 @@ from PIL import Image, ImageOps
 from .model import Plan, parse_plan_json
 
 
-def read_plan(response: dict, model_type=None):
+def read_plan(response: dict, model_type=None, *, context=None):
     candidate = (response.get('candidates') or [{}])[0]
     if candidate.get('finishReason') != 'STOP':
         raise ValueError('model did not finish normally; see the saved response')
     content = ''.join(p.get('text', '') for p in candidate.get('content', {}).get('parts', []) if not p.get('thought'))
-    return model_type.model_validate_json(content) if model_type else parse_plan_json(content)
+    return model_type.model_validate_json(content, context=context) if model_type else parse_plan_json(content)
 
 
 def api_schema(model_type=Plan):

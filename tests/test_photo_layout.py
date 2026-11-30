@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 
@@ -45,3 +47,96 @@ def test_triangular_opening_has_one_monotonic_slope_on_a_mirrored_wall():
     heights = [cells[cells[:, 0] == u, 1].max() for u in np.unique(cells[:, 0])]
     assert heights[0] > heights[-1]
     assert set(np.diff(heights)) <= {-1, 0}
+
+
+def test_saved_photo_layout_keeps_valid_windows_from_an_oversized_wall_response():
+    np = pytest.importorskip('numpy')
+    from photo2craft.photo_layout import read_photo_layout
+    from photo2craft.windows import Wall
+
+    valid = [{'name': f'Window {i}', 'shape': 'rectangle', 'bounds': [0, 0, 20, 20]} for i in range(20)]
+    reversed_bounds = {'name': 'Reversed', 'shape': 'rectangle', 'bounds': [40, 0, 20, 20]}
+    payload = {'wall_material': 'bricks', 'base_material': 'stone_bricks', 'roof_material': 'deepslate_tiles',
+               'roofs': [], 'walls': [{'wall': 1, 'material': 'bricks', 'windows': [*valid, reversed_bounds]},
+                                      {'wall': 2, 'material': 'bricks', 'windows': [valid[0]]}]}
+    response = {'candidates': [{'finishReason': 'STOP', 'content': {'parts': [{'text': json.dumps(payload)}]}}]}
+    walls = {1: Wall(4, 2, 0, 5, np.zeros((4, 2)), (0, 20, 0, 24))}
+
+    layout, skipped = read_photo_layout(response, walls)
+
+    assert len(layout.walls) == 1
+    assert [window.name for window in layout.walls[0].windows] == [window['name'] for window in valid]
+    assert layout.wall_material == 'bricks'
+    assert skipped == [
+        {'wall': 1, 'index': 21, 'name': 'Reversed', 'reason': 'invalid_window_proposal', 'fields': ['bounds'], 'view': 4},
+        {'wall': 2, 'name': 'Window 0', 'shape': 'rectangle', 'reason': 'unknown_window_wall'},
+    ]
+
+
+def test_window_rows_follow_close_sills_and_tops_when_row_numbers_conflict():
+    np = pytest.importorskip('numpy')
+    from photo2craft.photo_layout import PhotoWindow, grouped_sills
+    from photo2craft.windows import Wall
+
+    wall = Wall(4, 2, 0, 5, np.zeros((4, 2)), (0, 20, 0, 24))
+    windows = [
+        PhotoWindow(name='Ground left', shape='rectangle', bounds=(100, 140, 260, 310), row=1),
+        PhotoWindow(name='Ground right', shape='rectangle', bounds=(380, 160, 540, 330), row=2),
+        PhotoWindow(name='Upper left', shape='rectangle', bounds=(100, 490, 260, 660), row=1),
+        PhotoWindow(name='Upper right', shape='rectangle', bounds=(380, 510, 540, 680), row=2),
+    ]
+
+    assert grouped_sills(windows, wall) == {0: (150, 320), 1: (150, 320), 2: (500, 670), 3: (500, 670)}
+
+
+def test_glazing_overrides_surface_material_without_flattening_a_recess():
+    np = pytest.importorskip('numpy')
+    from photo2craft.photo_layout import PhotoLayout, apply_photo_layout
+    from photo2craft.windows import Wall
+
+    shape = (14, 14, 12)
+    occupied = np.zeros(shape, dtype=bool)
+    occupied[2:12, 2:12, 4] = True
+    occupied[5:8, 5:9, 4] = False
+    occupied[5:8, 5:9, 6] = True
+    occupied[4, 5:9, 5:7] = True
+    depths = {axis: [np.full(tuple(n for i, n in enumerate(shape) if i != axis), np.inf)
+                     for _ in range(2)] for axis in range(3)}
+    walls = {1: Wall(4, 2, 0, 4, np.zeros((4, 2)), (2, 12, 2, 12))}
+    layout = PhotoLayout(wall_material='bricks', base_material='stone_bricks', roof_material='deepslate_tiles',
+                         roofs=[], walls=[{'wall': 1, 'material': 'bricks', 'windows': [
+        {'name': 'door_1', 'feature': 'window', 'shape': 'rectangle', 'bounds': [0, 200, 190, 800]},
+        {'name': 'Conflicting opaque patch', 'feature': 'opaque_panel', 'shape': 'rectangle', 'bounds': [600, 300, 700, 700]},
+        {'name': 'Recessed window', 'shape': 'rectangle', 'bounds': [200, 200, 800, 800],
+         'glazing_bounds': [300, 300, 700, 700], 'frame_material': 'light_gray_concrete'},
+    ]}])
+
+    final, before, colors, details, _ = apply_photo_layout(occupied, depths, [], walls, [], layout)
+
+    np.testing.assert_array_equal(final, occupied)
+    assert np.all(before[5:8, 5:9, 6] == 'bricks')
+    assert np.all(colors[5:8, 5:9, 6] == 'glass')
+    assert np.all(colors[8, 5:9, 4] == 'glass')
+    assert np.all(colors[4, 4:10, 4] == 'light_gray_concrete')
+    assert details['applied'][0]['glass_blocks'] == 16
+    assert details['applied'][0]['recessed_glass_blocks'] == 12
+    assert [item['reason'] for item in details['skipped']] == ['not_a_window', 'window_overlaps_another']
+
+
+def test_optional_window_style_falls_back_when_the_pane_bounds_are_invalid():
+    pytest.importorskip('numpy')
+    from photo2craft.photo_layout import PhotoWindow
+
+    window = PhotoWindow(name='Window', shape='rectangle', bounds=[120, 100, 860, 900],
+                         glazing_bounds=[0, 100, 700, 900], frame_material='unknown')
+
+    assert window.glazing_bounds is None
+    assert window.frame_material is None
+
+    bounds = [120, 100, 860, 900]
+    framed = PhotoWindow(name='Framed', shape='rectangle', bounds=bounds, glazing_bounds=bounds,
+                         frame_material='black_concrete')
+    frameless = PhotoWindow(name='Frameless', shape='rectangle', bounds=bounds, glazing_bounds=bounds)
+
+    assert framed.glazing_bounds == framed.bounds
+    assert frameless.glazing_bounds == frameless.bounds

@@ -41,30 +41,28 @@ CLI는 입력 사진을 공식 TRELLIS.2 Space에 전송한다. 기본값은 **�
 
 완료하면 `model.glb`, `clay/view-00.jpg`~`view-07.jpg`, `generation.json`을 저장한다. GLB 추출에 실패해도 이미 받은 Clay와 오류 기록은 남긴다. 같은 사진과 설정으로 같은 출력 경로를 사용하면 완료된 결과를 재사용한다.
 
-## 새 사진의 블록 보정과 Gemini 검토
+## 사진을 기준으로 블록 보정
 
-앞 단계에서 받은 GLB·Clay와 원본 사진으로 초안을 만듭니다. 준비 단계는 로컬에서 실행합니다.
+앞 단계에서 받은 GLB·Clay와 원본 사진으로 검토 초안을 만든다. `--out`에는 새 폴더를 지정한다.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[mesh]"
 .\.venv\Scripts\python.exe -m photo2craft.cli prepare-mesh-review .local\trellis\gothic-cli\model.glb --photo examples\gothic\photo.jpg --clay .local\trellis\gothic-cli\clay --out outputs\gothic-review
 ```
 
-`panels`에는 같은 각도의 Clay·블록 초안·텍스처 매칭본이 들어갑니다. Gemini는 원본 사진과 패널을 한 번 검토하고, 보정할 면 번호와 바꿀 재질 번호를 제안합니다. 로컬 코드가 GLB에서 계산한 평면을 적용하고, 연결이 끊기거나 단차가 늘어나는 변경은 건너뜁니다. 전경 잔재는 웹 편집기에서 선택해 제거할 수 있습니다.
-
-검토 모델은 `gemini-3.5-flash-lite`입니다. Google AI Studio에서 결제가 설정되지 않은 프로젝트의 키를 준비하고 `gemini-auth`를 실행합니다. 입력은 화면에 표시되지 않으며 키는 Git에서 제외된 `.local/gemini-key.txt`에 저장됩니다. 제출용 ZIP에는 이 파일을 빼세요. 키가 없거나 무료 한도에 걸리면 같은 폴더에서 검토 명령만 다시 실행하면 됩니다. `GEMINI_FREE_API_KEY` 환경 변수가 설정되어 있으면 저장된 키보다 우선합니다. [Gemini 요금표](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite) · [Gemini 결제 설정](https://aistudio.google.com/docs/billing)
+검토 모델은 `gemini-3.5-flash-lite`다. Google AI Studio에서 결제가 설정되지 않은 프로젝트의 키를 준비해 `gemini-auth`로 등록한다. 키는 화면에 표시되지 않으며 Git에서 제외된 `.local/gemini-key.txt`에 저장된다. 제출용 ZIP에서 이 파일을 제외한다. `GEMINI_FREE_API_KEY` 환경 변수가 있으면 저장된 키보다 우선한다. [Gemini 요금표](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite) · [Gemini 결제 설정](https://aistudio.google.com/docs/billing)
 
 ```powershell
 .\.venv\Scripts\python.exe -m photo2craft.cli gemini-auth
-.\.venv\Scripts\python.exe -m photo2craft.cli finish-mesh-review outputs\gothic-review
+.\.venv\Scripts\python.exe -m photo2craft.cli finish-mesh-review outputs\gothic-review --photo-layout
 .\.venv\Scripts\python.exe -m photo2craft.cli serve --mesh-result outputs\gothic-review\result
 ```
 
-완료한 검토 폴더의 `result`에는 보정 전후 블록 JSON과 적용된 면의 기록이 저장됩니다. 기존 Gemini 응답 파일을 `finish-mesh-review --response`에 넘기면 재현 검증을 키 없이 실행할 수 있습니다.
+Gemini가 원본 사진에서 부위별 재질과 창문 위치를 정하면 로컬 코드가 GLB에서 찾은 벽 격자에 사각창과 삼각창을 그린다. Clay와 텍스처는 비교에 사용한다. 사진과 가까운 Clay 시점을 알고 있으면 `--window-view 4`처럼 번호를 지정할 수 있다.
 
-창문 투영 실험은 `finish-mesh-review`에 `--windows`를 붙여 실행합니다. 사진과 비슷한 Clay 시점을 알고 있으면 `--window-view 4`처럼 시점을 지정할 수 있습니다. 검토에서 고른 벽에 유리와 검은 창틀을 배정하며, 투영된 윤곽이 벽 범위를 벗어난 후보는 보류합니다. `result/windows-preview.jpg`에서 창문 배정 전후와 보류된 위치를 확인합니다.
+`result`에는 보정 전후 블록 JSON과 `gemini-response.json`이 저장된다. `mesh-review.json`에서 적용·보류된 창을 확인하고 `windows-preview.jpg`에서 창 배치를 비교할 수 있다. 접속 실패나 무료 한도로 완료되지 않았으면 같은 초안에서 검토 명령을 다시 실행한다. 키 없이 재현하려면 별도 폴더에 같은 설정으로 초안을 준비한다. 기존 `--photo-layout`과 시점 옵션을 사용하고 `--response`로 저장된 응답 파일을 넘긴다.
 
-사진 기준 배치 실험은 `finish-mesh-review outputs\gothic-review --photo-layout`으로 실행합니다. Gemini가 사진에서 부위별 재질과 창문 위치를 정하고, 로컬 코드가 벽 격자에 사각창과 삼각창을 그립니다. 텍스처와 Clay는 비교 이미지로 사용합니다. `result/mesh-review.json`에 적용·보류된 창의 위치가 기록됩니다. 신규 주택 실험에서는 `--window-view 4`로 정면에 가까운 시점을 지정했습니다.
+이전 면 보정이나 창문 윤곽 투영과 비교하려면 각 모드마다 `prepare-mesh-review --out`으로 별도 초안을 만든다. 면 보정은 해당 폴더에 `finish-mesh-review`를 실행하고, 창문 투영은 `--windows`를 붙여 실행한다. 각 초안에는 `result`를 한 번만 생성할 수 있다.
 
 ## 저장된 GLB의 오프라인 변환과 비교
 

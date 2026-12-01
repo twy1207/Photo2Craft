@@ -2,3 +2,5 @@
 *.jpg -text
 *.png -text
 *.glb -text
+*.nbt -text
+*.zip -text

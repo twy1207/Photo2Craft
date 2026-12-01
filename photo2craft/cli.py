@@ -71,6 +71,10 @@ def main():
     s.add_argument('--port', type=int, default=8000)
     s.add_argument('--examples', type=Path, default=Path('examples'))
     s.add_argument('--mesh-result', type=Path, help='add the output directory from voxelize to the viewer')
+    java = sub.add_parser('export-java', help='export saved blocks to Minecraft Java 26.3 NBT and a data-pack ZIP')
+    java.add_argument('blocks', type=Path)
+    java.add_argument('--out', type=Path, required=True)
+    java.add_argument('--name', default='building')
     v = sub.add_parser('voxelize', help='turn a GLB into blocks and compare with optional Clay views')
     v.add_argument('mesh', type=Path)
     v.add_argument('--out', type=Path, required=True)
@@ -107,6 +111,9 @@ def main():
         if args.command == 'serve':
             from .server import serve
             serve(args.examples, args.port, mesh_result=args.mesh_result)
+        elif args.command == 'export-java':
+            from .java_export import export_java
+            export_java(args.blocks, args.out, args.name)
         elif args.command == 'voxelize':
             try:
                 from .mesh import write_review

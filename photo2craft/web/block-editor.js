@@ -15,6 +15,15 @@ export function indicesInBounds(blocks, bounds, removed) {
   }, new Set());
 }
 
+function downloadFile(content, filename) {
+  const url = URL.createObjectURL(content);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function createBlockEditor(onChange) {
   const $ = (id) => document.getElementById(id);
   const panel = $('block-editor');
@@ -23,9 +32,11 @@ export function createBlockEditor(onChange) {
   const apply = $('edit-apply');
   const undo = $('edit-undo');
   const download = $('edit-download');
+  const java = $('edit-java');
+  const exportStatus = $('export-status');
   const revisions = new Map();
   const empty = new Set();
-  let data, active = false, anchor, bounds, selected = empty;
+  let data, active = false, anchor, bounds, selected = empty, exporting = false;
 
   function revision() { return revisions.get(data?.id); }
   function removedRows() { return revision()?.removed ?? empty; }
@@ -39,6 +50,7 @@ export function createBlockEditor(onChange) {
     apply.disabled = !active || selected.size === 0 || selected.size === data.block_count - removedRows().size;
     undo.hidden = !revision()?.steps.length;
     download.hidden = undo.hidden;
+    java.disabled = exporting;
     const removed = removedRows().size;
     let message = removed ? '제거한 블록 ' + removed.toLocaleString('ko-KR') + '개' : '블록을 클릭해 제거할 수 있습니다.';
     if (active && mode.value === 'single') message = '제거할 블록 하나를 클릭하세요.';
@@ -84,12 +96,33 @@ export function createBlockEditor(onChange) {
     if (!removal.size) return;
     const blocks = data.scene.blocks.filter((_, index) => !removal.has(index));
     const result = { ...data.scene, blocks };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(result), '\n'], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'blocks-' + data.id + '-edited.json';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadFile(new Blob([JSON.stringify(result), '\n'], { type: 'application/json' }),
+      'blocks-' + data.id + '-edited.json');
+  });
+  java.addEventListener('click', async () => {
+    if (!data?.editable || exporting) return;
+    const example = data.id;
+    exporting = true;
+    java.disabled = true;
+    exportStatus.hidden = false;
+    exportStatus.textContent = '데이터팩을 만드는 중입니다.';
+    try {
+      const response = await fetch('/api/export/java', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ example, removed: [...removedRows()] }),
+      });
+      if (!response.ok) throw new Error('export failed');
+      downloadFile(await response.blob(), 'photo2craft-building.zip');
+      if (data?.id === example) {
+        exportStatus.textContent = '월드의 datapacks 폴더에 ZIP을 넣고 /place template photo2craft:building ~ ~ ~ 로 배치합니다.';
+      }
+    } catch {
+      if (data?.id === example) exportStatus.textContent = '데이터팩을 만들지 못했습니다. 다시 시도해 주세요.';
+    } finally {
+      exporting = false;
+      java.disabled = false;
+    }
   });
 
   return {
@@ -97,6 +130,7 @@ export function createBlockEditor(onChange) {
       data = example;
       active = false;
       clear();
+      exportStatus.hidden = true;
       update();
     },
     pick(index) {

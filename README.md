@@ -2,10 +2,10 @@
 
 건물 사진의 비율과 특징을 Minecraft 블록 건축물로 옮기는 프로젝트다.
 
-- **웹 데모**에서는 동봉된 고딕 GLB 결과를 사진 및 Clay와 비교할 수 있다.
+- **웹 데모**에서는 동봉된 고딕 GLB 결과를 사진 및 Clay와 비교할 수 있다. 블록을 편집하고 Java 데이터팩을 내려받을 수 있다.
 - **사진 생성 CLI**는 공식 TRELLIS.2 Space에서 GLB와 Clay 미리보기를 받는다. 주택 렌더로 해상도 512 생성을 확인했다.
 - **GLB 변환 CLI**는 메시를 블록으로 옮기고 Clay 윤곽과 GLB의 넓은 표면을 기준으로 다듬는다. 웹에서 같은 시점의 보정 전후를 비교할 수 있다.
-- **Minecraft 배치 실험**에서는 저장된 고딕 GLB에서 만든 6,372블록을 Java Edition 26.3에 배치했다. [검증 결과](EXPERIMENTS.md)
+- **Java Edition 26.3 내보내기**는 웹 편집본을 데이터팩 ZIP으로 내려받고, 블록 JSON을 CLI에서 NBT와 ZIP으로 변환할 수 있다. [검증 결과](EXPERIMENTS.md)
 
 ## 키 없이 웹 데모 실행
 
@@ -19,7 +19,7 @@ py -3.12 -m venv .venv
 
 [로컬 뷰어](http://127.0.0.1:8000)에서 드래그로 회전하고 휠로 확대한다. 정면·오른쪽·뒷면 버튼으로 시점을 바꿀 수 있다. 초기 설치 후 실행에는 API 키와 인터넷 연결이 필요 없다. 종료는 `Ctrl+C`, 포트 지정은 `--port 8001`이다.
 
-**고딕 주택 GLB 예제**에서 사진·Clay·48블록 보정 전후를 비교한다. 다른 건물은 동봉된 계획이나 개발 환경에서 준비한 GLB 결과로 볼 수 있다. [키 없는 GLB 재현](examples/gothic-mesh/README.md)
+**고딕 주택 GLB 예제**에서 사진·Clay·48블록 보정 전후를 비교한다. 다른 건물은 동봉된 계획이나 개발 환경에서 준비한 GLB 결과로 볼 수 있다. [키 없는 GLB 재현과 Java 예제](examples/gothic-mesh/README.md)
 
 동봉된 계획 예제를 CLI에서 재생성하려면 아래 명령을 실행한다. 출력 폴더의 `blocks.json`에는 좌표와 재질이 들어간다. [동봉 예제 검증](docs/validation/viewer-20261123.md)
 
@@ -84,5 +84,19 @@ Gemini가 원본 사진에서 부위별 재질과 창문 위치를 정하면 로
 
 메시 표면을 흰색 콘크리트 블록으로 변환하고 자동 보정을 적용한다. Clay로 외곽 잡음을 정리할 때 GLB에서 이어진 지붕과 벽의 같은 높이의 줄을 보호한다. 이후에는 GLB의 깊이·경사와 블록 연결성을 기준으로 표면을 정리하고, 지면 높이가 확인된 벽 아래 틈을 메운다. `blocks.json`은 최종 결과이며 `blocks-before.json`은 보정 전 변환본이다. [로컬 뷰어](http://127.0.0.1:8000)에서 **보정 전**과 **보정 후**를 같은 Clay 시점으로 비교할 수 있다. 변환과 비교는 API 키 없이 로컬에서 실행한다.
 GLB 결과의 **블록 편집**에서 **영역 선택** 또는 **블록 하나**를 고른다. 영역 선택은 3D 화면에서 서로 마주 보는 두 모서리 블록을 클릭한다. 선택된 직육면체의 블록을 주황색으로 확인하고 **선택 제거**로 적용한다. **되돌리기**는 직전 제거를 취소한다. **블록 JSON 저장**으로 편집본을 내려받을 수 있다. 편집 상태는 탭을 새로고침하면 초기화된다.
+
+## Minecraft Java Edition 26.3에 배치
+
+웹에서 **Java 데이터팩 저장**을 누르면 화면의 현재 편집본을 ZIP으로 내려받는다. 저장한 블록 JSON을 변환할 때는 아래 명령을 실행한다. 출력 폴더에 구조물 NBT와 데이터팩 ZIP이 생긴다.
+
+```powershell
+.\.venv\Scripts\python.exe -m photo2craft.cli export-java examples\gothic-mesh\java\blocks-edited.json --out outputs\gothic-java
+```
+
+1. `photo2craft-building.zip`을 월드의 `datapacks` 폴더에 넣는다. 기본 설치는 `%APPDATA%\.minecraft\saves\<월드 이름>\datapacks`다.
+2. 명령 권한이 있는 월드를 열고 `/reload`를 실행한다.
+3. 빈 장소에서 `/place template photo2craft:building ~ ~ ~`로 놓는다. 내보내기는 블록이 있는 좌표만 포함하므로 빈 공간은 배치 장소의 기존 블록 상태를 따른다.
+
+[동봉된 데이터팩](examples/gothic-mesh/java/photo2craft-building.zip) · [Java 26.3 공식 변경 사항](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3)
 
 [실험 기록](EXPERIMENTS.md) · [출처와 라이선스](REFERENCES.md)

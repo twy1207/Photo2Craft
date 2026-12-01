@@ -35,3 +35,8 @@ Clay 시점을 맞출 때 공식 TRELLIS.2 코드의 카메라 배치와 GLB 축
 각 `examples/<사례>/source.json`에 URL, 변경 사항, 해시가 있다. 사진은 보존 브랜치 `codex/prototype-v0`의 축소본을 그대로 가져왔고 원본 페이지의 라이선스를 다시 확인했다. 사진과 출처 정보만 재사용했으며 이전 계획·코드·결과는 가져오지 않았다. 축소본은 최대 1280px JPEG이며 EXIF가 제거되어 있다. [CC0 설명](https://creativecommons.org/publicdomain/zero/1.0/).
 
 초기 조사 자료는 Git 이력에 있다. [과거 출처와 참고 목록](https://github.com/twy1207/Photo2Craft/blob/2760722cdd59c4be2fe0a3cd1a469eb73f9bb2ec/REFERENCES.md)
+
+## 게임 내보내기와 동봉 예제
+
+- Java Edition 26.3의 데이터팩 버전, `pack.mcmeta` 형식과 블록 상태의 `id` 필드를 공식 변경 사항에서 확인했다. 설치된 26.3 JAR의 동봉 NBT를 대조하고 같은 JAR의 구조물 로더로 내보낸 ZIP을 검증했다. [26.3 변경 사항](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3) · [팩 메타데이터 형식](https://www.minecraft.net/en-us/article/minecraft-snapshot-25w31a)
+- 동봉 예제는 CC0 사진과 이 사진에서 생성한 TRELLIS.2 GLB·Clay, 저장된 외벽 판정, 변환한 블록과 Java 파일로 구성했다. [동봉 예제 출처](examples/gothic-mesh/source.json)

@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .compile import COLORS
+from .java_export import datapack_zip, structure_nbt
 from .model import parse_plan_json
 from .pipeline import compile_document
 
@@ -191,17 +192,50 @@ def make_server(examples: Path, port=8000, *, mesh_result=None):
     web_root = Path(__file__).with_name('web').resolve()
 
     class Handler(BaseHTTPRequestHandler):
-        def send_bytes(self, status, content, content_type):
+        def send_bytes(self, status, content, content_type, *, filename=None):
             self.send_response(status)
             self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(len(content)))
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Cache-Control', 'no-store')
+            if filename:
+                self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
             self.end_headers()
             self.wfile.write(content)
 
         def send_json(self, status, value):
             self.send_bytes(status, json.dumps(value, ensure_ascii=False).encode(), 'application/json; charset=utf-8')
+
+        def do_POST(self):
+            if urlsplit(self.path).path != '/api/export/java':
+                self.send_json(404, {'error': '페이지를 찾을 수 없습니다.'})
+                return
+            if self.headers.get_content_type() != 'application/json':
+                self.send_json(415, {'error': 'JSON 편집 정보를 보내 주세요.'})
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 1 <= length <= 2_400_000:
+                    raise ValueError('편집 정보 크기를 확인해 주세요.')
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict) or not isinstance(body.get('example'), str):
+                    raise ValueError('내보낼 결과를 지정해 주세요.')
+                entry = catalog.entries.get(body['example'])
+                if not entry or not entry.get('editable'):
+                    self.send_json(404, {'error': '내보낼 수 있는 GLB 결과를 찾지 못했습니다.'})
+                    return
+                rows = entry['scene']['blocks']
+                removed = body.get('removed')
+                if (not isinstance(removed, list) or len(removed) >= len(rows)
+                        or any(type(index) is not int or not 0 <= index < len(rows) for index in removed)):
+                    raise ValueError('제거한 블록 번호를 확인해 주세요.')
+                exclusions = set(removed)
+                edited = {**entry['scene'], 'blocks': [row for i, row in enumerate(rows) if i not in exclusions]}
+                archive = datapack_zip(structure_nbt(edited))
+            except (ValueError, UnicodeError) as exc:
+                self.send_json(400, {'error': str(exc)})
+                return
+            self.send_bytes(200, archive, 'application/zip', filename='photo2craft-building.zip')
 
         def do_GET(self):
             path = unquote(urlsplit(self.path).path)

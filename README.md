@@ -83,6 +83,22 @@ Gemini가 원본 사진에서 부위별 재질과 창문 위치를 정하면 로
 위 명령은 앞 단계에서 받은 GLB를 사용한다. 다른 GLB로 실행하려면 입력과 출력 경로를 바꾼다. 출력 경로는 새 폴더로 지정한다. `--photo`와 `--clay`는 선택 사항이며, `--clay`에는 같은 GLB와 함께 받은 Clay 폴더를 지정한다. 기본 최장변은 48블록이며 `--extent`로 16~64블록을 설정할 수 있다. `--front-yaw`는 모델을 수평으로 회전하는 각도다.
 
 메시 표면을 흰색 콘크리트 블록으로 변환하고 자동 보정을 적용한다. Clay로 외곽 잡음을 정리할 때 GLB에서 이어진 지붕과 벽의 같은 높이의 줄을 보호한다. 이후에는 GLB의 깊이·경사와 블록 연결성을 기준으로 표면을 정리하고, 지면 높이가 확인된 벽 아래 틈을 메운다. `blocks.json`은 최종 결과이며 `blocks-before.json`은 보정 전 변환본이다. [로컬 뷰어](http://127.0.0.1:8000)에서 **보정 전**과 **보정 후**를 같은 Clay 시점으로 비교할 수 있다. 변환과 비교는 API 키 없이 로컬에서 실행한다.
+
+`voxelize` 또는 `finish-mesh-review`에 `--straighten-posts`를 추가하면 반복되는 얇은 기둥을 다듬는다. GLB에서 폭 1블록 이하이고 중심 이동이 반 블록 이하인 기둥이 같은 줄에 세 개 이상 있으며 각각 위아래에 연결될 때, 중심을 통과하는 기존 블록 한 열을 남긴다. 넓은 받침과 연결부, 유리창을 보호한다. `mesh-review.json`의 `posts`에서 적용 위치와 제거 수를 확인할 수 있다. 저장된 검토 응답과 함께 실행하면 이 과정도 키 없이 재현된다.
+
+### 저장된 결과의 직선 경계 보정
+
+`review-edges`는 저장된 결과의 수평·수직·격자 대각선에서 양쪽이 이어지고 바로 안쪽에 지지가 있는 1~3블록 틈을 찾는다. `edge-details`의 번호별 이미지에서 원본 사진과 같은 시점의 Clay·블록 확대를 보고 복원할 후보를 고른다. 원본 사진은 전체 구도를 보여 주며 해당 위치를 투영하는 기준은 Clay와 블록이다. 보이는 면이 없는 후보는 투영 위치만 표시한다.
+
+복원할 때 `--from-scan`에 검토한 `edge-candidates.json`을 지정하고, 처음 검사한 결과 폴더와 GLB를 그대로 사용한다. 블록·GLB·사진·Clay·격자 또는 선택한 후보의 좌표와 조건이 달라지면 현재 입력으로 다시 검사해야 한다. 검출된 관통부와 재질이 모호한 후보는 보호한다. 각 명령의 출력은 새 폴더에 저장된다. 아래 동봉 예시의 후보 1은 현관 하단 틈 2칸이다.
+
+```powershell
+.\.venv\Scripts\python.exe -m photo2craft.cli review-edges examples\gothic-mesh --mesh examples\gothic-mesh\model.glb --view 2 --out outputs\gothic-edge-scan
+.\.venv\Scripts\python.exe -m photo2craft.cli review-edges examples\gothic-mesh --mesh examples\gothic-mesh\model.glb --view 2 --from-scan outputs\gothic-edge-scan\edge-candidates.json --select 1 --out outputs\gothic-edge-repair
+```
+
+`edge-candidates.json`에서 좌표·재질·보호 사유와 확대 이미지 경로를 확인할 수 있다. 복원 결과의 `edge-comparison-02.jpg`는 추가한 블록을 빨간색으로 표시한다. 뷰어용 보정 전후 JSON을 포함하며 이 단계는 로컬에서 재현된다.
+
 GLB 결과의 **블록 편집**에서 **영역 선택** 또는 **블록 하나**를 고른다. 영역 선택은 3D 화면에서 서로 마주 보는 두 모서리 블록을 클릭한다. 선택된 직육면체의 블록을 주황색으로 확인하고 **선택 제거**로 적용한다. **되돌리기**는 직전 제거를 취소한다. **블록 JSON 저장**으로 편집본을 내려받을 수 있다. 편집 상태는 탭을 새로고침하면 초기화된다.
 
 ## Minecraft Java Edition 26.3에 배치

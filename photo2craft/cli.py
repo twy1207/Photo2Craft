@@ -75,6 +75,13 @@ def main():
     java.add_argument('blocks', type=Path)
     java.add_argument('--out', type=Path, required=True)
     java.add_argument('--name', default='building')
+    edges = sub.add_parser('review-edges', help='find and repair selected straight-line gaps in a saved GLB result')
+    edges.add_argument('directory', type=Path)
+    edges.add_argument('--mesh', required=True, type=Path, help='the GLB used in the saved result')
+    edges.add_argument('--out', required=True, type=Path)
+    edges.add_argument('--select', type=int, nargs='+', default=(), help='apply these candidate numbers')
+    edges.add_argument('--from-scan', type=Path, help='edge-candidates.json from the same reviewed input')
+    edges.add_argument('--view', type=int, choices=range(8), action='append', help='Clay comparison view, repeatable')
     v = sub.add_parser('voxelize', help='turn a GLB into blocks and compare with optional Clay views')
     v.add_argument('mesh', type=Path)
     v.add_argument('--out', type=Path, required=True)
@@ -82,6 +89,7 @@ def main():
     v.add_argument('--clay', type=Path)
     v.add_argument('--extent', type=int, default=48)
     v.add_argument('--front-yaw', type=float, default=0)
+    v.add_argument('--straighten-posts', action='store_true', help='thin repeated near-vertical mesh posts')
     prepare = sub.add_parser('prepare-mesh-review', help='save the block draft and Clay review panels')
     prepare.add_argument('mesh', type=Path)
     prepare.add_argument('--photo', required=True, type=Path)
@@ -96,6 +104,7 @@ def main():
     finish.add_argument('--photo-layout', action='store_true', help='use photo-led materials and straight wall-grid windows')
     finish.add_argument('--photo-clay', action='store_true', help='match whole photo window outlines to visible Clay wall faces')
     finish.add_argument('--facade-review', action='store_true', help='review glazed windows and open space with both photo and Clay')
+    finish.add_argument('--straighten-posts', action='store_true', help='thin repeated near-vertical mesh posts')
     finish.add_argument('--window-view', type=int, choices=range(8), action='append',
                         help='restrict window alignment to a given Clay view, repeatable')
     m = sub.add_parser('generate-mesh', help='generate a GLB and Clay views with TRELLIS.2 ZeroGPU')
@@ -114,11 +123,15 @@ def main():
         elif args.command == 'export-java':
             from .java_export import export_java
             export_java(args.blocks, args.out, args.name)
+        elif args.command == 'review-edges':
+            from .edge_review import review_edges
+            review_edges(args.directory, args.mesh, args.out, selected=args.select, views=args.view,
+                         scan_path=args.from_scan)
         elif args.command == 'voxelize':
             try:
                 from .mesh import write_review
                 write_review(args.mesh, args.out, photo=args.photo, clay=args.clay,
-                             extent=args.extent, front_yaw=args.front_yaw)
+                             extent=args.extent, front_yaw=args.front_yaw, regularize_posts=args.straighten_posts)
             except ImportError:
                 raise ValueError('GLB 변환 의존성을 설치해 주세요 (pip install -e ".[mesh]").') from None
         elif args.command == 'generate-mesh':
@@ -133,10 +146,12 @@ def main():
                 elif args.photo_layout or args.photo_clay or args.facade_review:
                     from .photo_layout import finish_photo_layout
                     finish_photo_layout(args.directory, response_path=args.response, views=args.window_view,
-                                        projected=args.photo_clay, facade=args.facade_review)
+                                        projected=args.photo_clay, facade=args.facade_review,
+                                        regularize_posts=args.straighten_posts)
                 else:
                     views = args.window_view or ([] if args.windows else None)
-                    finish_review(args.directory, response_path=args.response, window_views=views)
+                    finish_review(args.directory, response_path=args.response, window_views=views,
+                                  regularize_posts=args.straighten_posts)
             except ImportError:
                 raise ValueError('GLB 변환 의존성을 설치해 주세요 (pip install -e ".[mesh]").') from None
         elif args.command == 'trellis-auth':

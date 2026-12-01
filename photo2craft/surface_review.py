@@ -18,6 +18,7 @@ from .compile import COLORS
 from .gemini_auth import load_review_key
 from .mesh import REVIEW_FORMAT, build_from_grid, clay_images, grid_coordinates, load_geometry, load_mesh, voxelize
 from .model import Material, Model
+from .posts import straighten_posts
 from .refine import apply_regions, numbered_view, surface_regions
 from .surfaces import mesh_depths
 from .textures import final_materials, material_regions, texture_materials
@@ -195,7 +196,7 @@ def request_review(directory, job, walls=None):
         raise ValueError('Gemini에 연결할 수 없습니다. 검토 초안이 저장되어 있습니다.') from None
 
 
-def finish_review(directory, *, response_path=None, window_views=None):
+def finish_review(directory, *, response_path=None, window_views=None, regularize_posts=False):
     job = json.loads((directory / 'review.json').read_text(encoding='utf-8'))
     if job.get('format') != JOB_FORMAT:
         raise ValueError('보정 검토 초안 형식이 올바르지 않습니다.')
@@ -210,7 +211,7 @@ def finish_review(directory, *, response_path=None, window_views=None):
     mesh = directory / 'model.glb'
     if sha256(mesh.read_bytes()).hexdigest() != job['mesh_sha256']:
         raise ValueError('검토 초안의 GLB가 변경되었습니다.')
-    _, _, grid, original, depths, regions = load_grid(mesh, job['extent'], job['front_yaw'])
+    vertices, faces, grid, original, depths, regions = load_grid(mesh, job['extent'], job['front_yaw'])
     if [region.description(number) for number, region in enumerate(regions, 1)] != job['regions']:
         raise ValueError('검토 영역이 변경되었습니다. 초안을 다시 만들어 주세요.')
     materials = draft_materials(mesh, grid)
@@ -238,6 +239,12 @@ def finish_review(directory, *, response_path=None, window_views=None):
         anchors = [{'wall': number, 'view': wall.view,
                     'clay_corners': np.rint(wall.corners * 1000).astype(int).tolist()} for number, wall in walls.items()]
         windows = {'windows': {'views': window_views, 'walls': anchors, **window_report}}
+    post_report = {}
+    if regularize_posts:
+        positions = (vertices @ grid.rotation - grid.minimum) * grid.scale
+        glass = (revised_materials == 'glass') if revised_materials is not None else None
+        final, post_report['posts'] = straighten_posts(final, original, positions, faces,
+                                                        protected=glass)
     original_build = build_from_grid(original, materials)
     final_build = build_from_grid(final, revised_materials)
     with TemporaryDirectory(prefix='.surface-result-', dir=directory) as work:
@@ -252,7 +259,7 @@ def finish_review(directory, *, response_path=None, window_views=None):
             window_preview(directory / 'photo.jpg', directory / 'clay', final, grid,
                            before_windows, revised_materials, windows['windows']).save(stage / 'windows-preview.jpg', quality=94)
         write_json(stage / 'mesh-review.json', {
-            **job, **windows, 'format': REVIEW_FORMAT, 'photo': 'photo.jpg', 'size': grid.size.tolist(),
+            **job, **windows, **post_report, 'format': REVIEW_FORMAT, 'photo': 'photo.jpg', 'size': grid.size.tolist(),
             'before_count': len(original_build.blocks), 'after_count': len(final_build.blocks),
             'gemini': {'source': 'replay' if response_path else 'api', 'selected': sorted(chosen),
                        'replacements': replacements, **report},

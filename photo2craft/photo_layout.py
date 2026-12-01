@@ -24,6 +24,7 @@ from .mesh import REVIEW_FORMAT, build_from_grid
 from .model import Material, Model
 from .photo_review import (PhotoWallLandmarks, compound_window_ids, consistent_window_centers, image_part, merge_projected_review,
                            numbered_source, request_projected_review, review_inputs)
+from .posts import straighten_posts
 from .refine import SurfaceRegion, apply_regions, numbered_view
 from .surface_review import GEMINI_MODEL, JOB_FORMAT, draft_materials, load_grid, write_json
 from .surfaces import exposed_levels, move_boundary, surface_steps
@@ -662,7 +663,7 @@ def read_photo_layout(response, walls):
     return layout.model_copy(update={'walls': list(by_wall.values())}), skipped
 
 
-def finish_photo_layout(directory, *, response_path=None, views=None, projected=False, facade=False):
+def finish_photo_layout(directory, *, response_path=None, views=None, projected=False, facade=False, regularize_posts=False):
     job = json.loads((directory / 'review.json').read_text(encoding='utf-8'))
     if job.get('format') != JOB_FORMAT:
         raise ValueError('보정 검토 초안 형식이 올바르지 않습니다.')
@@ -755,6 +756,11 @@ def finish_photo_layout(directory, *, response_path=None, views=None, projected=
             if (view, index) not in annotated]
         preview = windows | {'openings': [*confirmed, *measured_previews],
                              'skipped': windows['skipped'] + joint_report['unresolved']}
+    post_report = {}
+    if regularize_posts:
+        positions = (vertices @ grid.rotation - grid.minimum) * grid.scale
+        final, post_report['posts'] = straighten_posts(final, original, positions, triangles,
+                                                        protected=colors == 'glass')
     before, after = build_from_grid(original, texture), build_from_grid(final, colors)
     with TemporaryDirectory(prefix='.photo-layout-', dir=directory) as work:
         stage = Path(work) / 'result'
@@ -770,7 +776,7 @@ def finish_photo_layout(directory, *, response_path=None, views=None, projected=
             numbered_source(photo, {window.id: window for window in layout.features}).save(stage / 'photo-windows.jpg',
                                                                                          quality=94)
         write_json(stage / 'mesh-review.json', {
-            **job, 'format': REVIEW_FORMAT, 'photo': 'photo.jpg', 'size': grid.size.tolist(),
+            **job, **post_report, 'format': REVIEW_FORMAT, 'photo': 'photo.jpg', 'size': grid.size.tolist(),
             'before_count': len(before.blocks), 'after_count': len(after.blocks),
             'gemini': {'source': source, **report}, 'windows': windows,
             'photo_layout': layout.model_dump(mode='json'),

@@ -12,6 +12,7 @@ from PIL import Image
 
 from .clay import review_clay
 from .compile import Build
+from .posts import straighten_posts
 from .surfaces import exposed_levels, mesh_depths, protect_even_faces, regularize_surfaces
 from .trellis import verify_glb
 
@@ -175,7 +176,7 @@ def clay_images(clay):
     return clay_paths
 
 
-def write_review(mesh: Path, out: Path, *, photo=None, clay=None, front_yaw=0, extent=48):
+def write_review(mesh: Path, out: Path, *, photo=None, clay=None, front_yaw=0, extent=48, regularize_posts=False):
     if out.exists():
         raise ValueError("새 출력 폴더를 지정해 주세요.")
     vertices, faces = load_geometry(mesh)
@@ -185,6 +186,10 @@ def write_review(mesh: Path, out: Path, *, photo=None, clay=None, front_yaw=0, e
     clay_paths = clay_images(clay)
 
     polished, comparison = polish_blocks(original, positions, vertices, faces, grid, clay_paths, front_yaw)
+    if regularize_posts:
+        polished, comparison['posts'] = straighten_posts(polished, original, positions, faces)
+        comparison['correction'] = {'added': int((polished & ~original).sum()),
+                                    'removed': int((original & ~polished).sum())}
     changed = any(comparison["correction"].values())
     final_build = build_from_grid(polished) if changed else original_build
     photo_name = None

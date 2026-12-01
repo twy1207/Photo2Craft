@@ -53,6 +53,21 @@ def convex(points):
     return np.all(turns > 1e-6) or np.all(turns < -1e-6)
 
 
+def valid_outline(coords):
+    outline = np.asarray(coords, dtype=float) / 1000
+    edges = np.roll(outline, -1, axis=0) - outline
+    turns = cross2(edges, np.roll(edges, -1, axis=0))
+    sides = cross2(edges[:, None], outline[None] - outline[:, None])
+    # Extra points on a straight jamb are allowed. Backtracking is ambiguous.
+    next_edges = np.roll(edges, -1, axis=0)
+    if (len(np.unique(outline, axis=0)) != len(outline)
+            or np.any((np.abs(turns) <= 1e-6) & ((edges * next_edges).sum(axis=1) <= 0))
+            or not (np.any(turns > 1e-6) and np.all(sides >= -1e-6)
+                    or np.any(turns < -1e-6) and np.all(sides <= 1e-6))):
+        raise ValueError('invalid_window_outline')
+    return outline
+
+
 def within(points, quad, *, tolerance=.012):
     edges = np.roll(quad, -1, axis=0) - quad
     orientation = np.sign(cross2(edges[0], edges[1]))
@@ -159,7 +174,7 @@ def candidate_walls(occupied, grid, view):
     return chosen
 
 
-def wall_panel(source, walls):
+def wall_panel(source, walls, *, annotated_only=False):
     size, header = 512, 24
     frame = Image.new('RGB', (2 * size, size + header), '#171b22')
     clay = source.convert('RGB').resize((size, size), Image.Resampling.LANCZOS)
@@ -177,6 +192,8 @@ def wall_panel(source, walls):
             draw.text((x + 3, y - 5), f'{number}.{corner}', fill=color, stroke_width=2, stroke_fill='black')
         x, y = np.mean(vertices, axis=0)
         draw.text((x, y), f'W{number}', fill=color, anchor='mm', stroke_width=2, stroke_fill='black')
+    if annotated_only:
+        return frame.crop((size, header, 2 * size, size + header))
     return frame
 
 
@@ -189,8 +206,12 @@ def wall_crop(source, wall):
     return source.convert('RGB').transform(size, Image.Transform.EXTENT, (*start, *stop), Image.Resampling.BICUBIC)
 
 
-def window_cells(outline, face_ids, faces, wall):
+def window_cells(outline, face_ids, faces, wall, *, thin_glazing=False, solid_glass=False):
     pixels = raster_mask([outline * (RESOLUTION - 1)])
+    return window_mask_cells(pixels, face_ids, faces, wall, thin_glazing=thin_glazing, solid_glass=solid_glass)
+
+
+def window_mask_cells(pixels, face_ids, faces, wall, *, thin_glazing=False, solid_glass=False):
     if pixels.sum() < 12:
         raise ValueError('window_too_small')
     if (pixels & wall[face_ids]).sum() < .65 * pixels.sum():
@@ -200,8 +221,10 @@ def window_cells(outline, face_ids, faces, wall):
     selected = faces[wall & (votes > 0) & (votes >= .35 * face_pixels)]
     if len(selected) < 3:
         raise ValueError('window_too_few_blocks')
-    axis = selected[0, 0]
     cells = selected[:, 2:]
+    if solid_glass:
+        return cells, np.ones(len(cells), dtype=bool)
+    axis = selected[0, 0]
     lateral = np.delete(cells, axis, axis=1)
     footprint = set(map(tuple, lateral))
     neighbors = ((1, 0), (-1, 0), (0, 1), (0, -1))
@@ -211,10 +234,86 @@ def window_cells(outline, face_ids, faces, wall):
         horizontal = 1 if axis == 0 else 0
         values = lateral[:, horizontal]
         inner = set(map(tuple, lateral[(values > values.min()) & (values < values.max())]))
+        if thin_glazing and not inner:
+            # At this resolution the two jambs would consume the entire opening.
+            y = cells[:, 1]
+            inner = set(map(tuple, lateral[(y > y.min()) & (y < y.max())]))
     glass = np.array([tuple(point) in inner for point in lateral], dtype=bool)
     if not glass.any():
         raise ValueError('window_no_glass_interior')
     return cells, glass
+
+
+def recessed_wall_masks(wall, face_ids, faces, support, depth):
+    """Project connected shallow recesses measured in the GLB onto the Clay image."""
+    depth = (depth.T if wall.axis == 0 else depth) * (1 if wall.side else -1)
+    lateral = faces[:, [4 - wall.axis, 3]]
+    footprint = np.zeros_like(depth, dtype=bool)
+    visible = np.bincount(face_ids.ravel(), minlength=len(faces)) > 0
+    footprint[tuple(lateral[support & visible].T)] = True
+    finite = footprint & np.isfinite(depth)
+    if not finite.any():
+        return []
+    inset = np.median(depth[finite]) - depth
+    recessed = finite & (inset >= .35) & (inset <= 1.5)
+    openings = []
+    for part in components(recessed[..., None]):
+        if len(part) < 6:
+            continue
+        u, y, _ = zip(*part)
+        patch = np.zeros_like(footprint)
+        patch[u, y] = True
+        pixels = (support & patch[tuple(lateral.T)])[face_ids]
+        if pixels.any():
+            openings.append(pixels)
+    return openings
+
+
+def extend_to_recess(outline, recesses):
+    pixels = raster_mask([outline * (RESOLUTION - 1)])
+    size = pixels.sum()
+    matches = [recess for recess in recesses
+               if (common := (pixels & recess).sum()) >= .33 * size and common >= .18 * recess.sum()]
+    if len(matches) != 1:
+        return None
+    recess = matches[0]
+    size_ratio = ((np.ptp(np.argwhere(pixels), axis=0) + 1)
+                  / (np.ptp(np.argwhere(recess), axis=0) + 1))
+    if .4 <= size_ratio.min() < .75 and size_ratio.max() <= 1.2:
+        return recess
+    return None
+
+
+def projected_mask_outline(mask):
+    rows = np.flatnonzero(mask.any(axis=1))
+    span = mask[rows]
+    left = span.argmax(axis=1)
+    right = mask.shape[1] - 1 - span[:, ::-1].argmax(axis=1)
+    return np.vstack((np.column_stack((left, rows)), np.column_stack((right[::-1], rows[::-1])))) / (RESOLUTION - 1)
+
+
+def connected_wall_faces(wall, face_ids, faces, shape):
+    """Extend the reference quadrilateral along the connected visible vertical wall."""
+    horizontal = 2 - wall.axis
+    columns = faces[:, horizontal + 2]
+    vertical = faces[:, 3]
+    depth = faces[:, wall.axis + 2]
+    inset = wall.level - depth if wall.side else depth - wall.level
+    left, right, _, _ = wall.bounds
+    supported = ((faces[:, 0] == wall.axis) & (faces[:, 1] == wall.side)
+                 & (inset >= -1) & (inset <= 2) & (left <= columns) & (columns < right))
+    visible = np.bincount(face_ids.ravel(), minlength=len(faces)) > 0
+    mask = np.zeros((shape[horizontal], shape[1], 1), dtype=bool)
+    mask[columns[supported & visible], vertical[supported & visible], 0] = True
+    seeds = raster_mask([wall.corners * (RESOLUTION - 1)])
+    seed_faces = np.bincount(face_ids[seeds], minlength=len(faces))
+    weights = np.zeros(mask.shape, dtype=int)
+    np.add.at(weights, (columns[supported], vertical[supported], 0), seed_faces[supported])
+    part = max(components(mask), key=lambda cells: sum(weights[cell] for cell in cells), default=set())
+    mask[:] = False
+    if any(weights[cell] for cell in part):
+        mask[tuple(zip(*part))] = True
+    return supported & mask[columns, vertical, 0]
 
 
 def paint_windows(occupied, grid, materials, facades, walls):
@@ -274,6 +373,7 @@ def paint_windows(occupied, grid, materials, facades, walls):
 def window_preview(photo, clay, occupied, grid, before, after, report):
     size, header = 360, 24
     records = [(item, '#00ffbd') for item in report['applied']] + [(item, '#ff9379') for item in report['skipped']]
+    records.extend((item, '#67e8f9') for item in report.get('openings', []))
     available = report['views']
     view = max(available, key=lambda index: sum(item.get('view') == index for item, _ in records))
     result = Image.new('RGB', (size * 4, size + header), '#171b22')
@@ -287,8 +387,11 @@ def window_preview(photo, clay, occupied, grid, before, after, report):
         image, _ = numbered_view(occupied, [], grid, clay_yaw(view), materials=materials)
         result.paste(image.resize((size, size), Image.Resampling.NEAREST), (size * column, header))
     draw = ImageDraw.Draw(result)
-    for column, text in enumerate(('Source photo', f'Clay {view} | applied / skipped outlines',
-                                   'Before window transfer', 'After window transfer')):
+    clay_label = f'Clay {view} | green window, cyan opening' if 'openings' in report else (
+        f'Clay {view} | applied / skipped outlines')
+    draft_labels = ('Before review', 'After review') if 'openings' in report else (
+        'Before window transfer', 'After window transfer')
+    for column, text in enumerate(('Source photo', clay_label, *draft_labels)):
         draw.text((size * column + 8, 5), text, fill='white')
     for item, color in records:
         if item.get('view') != view:

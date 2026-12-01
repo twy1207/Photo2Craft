@@ -140,3 +140,60 @@ def test_optional_window_style_falls_back_when_the_pane_bounds_are_invalid():
 
     assert framed.glazing_bounds == framed.bounds
     assert frameless.glazing_bounds == frameless.bounds
+
+
+def test_staged_window_review_reuses_photo_after_a_clay_failure(tmp_path, monkeypatch):
+    pytest.importorskip('numpy')
+    from photo2craft import photo_review
+    from photo2craft.photo_layout import ProjectedPhotoLayout
+
+    def reply(payload):
+        return {'candidates': [{'finishReason': 'STOP', 'content': {'parts': [{'text': json.dumps(payload)}]}}]}
+
+    photo = tmp_path / 'photo.jpg'
+    photo.write_bytes(b'test photo bytes')
+    clay = tmp_path / 'clay'
+    clay.mkdir()
+    (clay / 'view-04.jpg').write_bytes(b'test clay bytes')
+    photo_shape = [[100, 450], [280, 450], [280, 680], [100, 680]]
+    clay_shape = [[300, 550], [480, 550], [480, 700], [300, 700]]
+    source = reply({'wall_material': 'bricks', 'base_material': 'stone_bricks', 'roof_material': 'deepslate_tiles',
+                    'windows': [{'photo_outline_xy': photo_shape, 'trim_color': '#dac796'},
+                                {'photo_outline_xy': photo_shape, 'trim_color': None}]})
+    fake_match = {'wall': None, 'view': 4, 'clay_outline_xy': clay_shape}
+    matches = reply({'walls': [], 'windows': [
+        {'id': 'F2', **fake_match},
+        {'id': 'unknown', **fake_match},
+    ]})
+    calls = []
+
+    def request_source(path):
+        calls.append('photo')
+        return source
+
+    def request_clay(directory, views, walls, windows):
+        assert list(windows) == ['F1', 'F2']
+        calls.append('clay')
+        if calls.count('clay') == 1:
+            raise ValueError('connection failed')
+        return matches
+
+    monkeypatch.setattr(photo_review, 'request_source', request_source)
+    monkeypatch.setattr(photo_review, 'request_clay', request_clay)
+    with pytest.raises(ValueError, match='connection failed'):
+        photo_review.request_projected_review(tmp_path, [4], {}, 'mesh hash')
+
+    bundle = photo_review.request_projected_review(tmp_path, [4], {}, 'mesh hash')
+    inputs = photo_review.review_inputs(tmp_path, [4], 'mesh hash')
+    skipped = []
+    merged, counts = photo_review.merge_projected_review(bundle, inputs, {}, skipped)
+    windows = ProjectedPhotoLayout.model_validate(merged).model_dump(mode='json')['features']
+
+    assert calls == ['photo', 'clay', 'clay']
+    assert counts == {'photo_windows': 2, 'clay_matches': 1}
+    assert [window['photo_outline_xy'] for window in windows] == [photo_shape, photo_shape]
+    assert [window['trim_color'] for window in windows] == ['#dac796', None]
+    assert [window['clay_outline_xy'] for window in windows] == [None, clay_shape]
+    assert skipped == [{'name': 'unknown', 'stage': 'clay', 'reason': 'unknown_or_duplicate_window'}]
+    with pytest.raises(ValueError, match='GLB'):
+        photo_review.merge_projected_review(bundle, {**inputs, 'mesh_sha256': 'different mesh'}, {}, [])

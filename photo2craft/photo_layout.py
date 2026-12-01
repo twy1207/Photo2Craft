@@ -1,7 +1,8 @@
 """Build photo-led wall details and uniform materials on a measured block grid."""
 from base64 import b64encode
+from dataclasses import dataclass, replace
 from hashlib import sha256
-from io import BytesIO
+from itertools import combinations
 import json
 from pathlib import Path
 from shutil import copyfile, copytree
@@ -10,20 +11,27 @@ from typing import Literal
 from urllib.error import HTTPError
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageColor, ImageDraw
 from pydantic import Field, StrictInt, ValidationError, ValidationInfo, field_validator, model_validator
 
 from .analyze import api_schema, generate_content, read_plan
-from .clay import RESOLUTION, clay_yaw, project
+from .clay import RESOLUTION, clay_yaw, overlap, project, raster_mask
 from .compile import COLORS
+from .feature_review import (FacadeReview, aperture_views, request_facade_review, separate_window_rows, through_apertures,
+                             verify_facade_features)
 from .gemini_auth import load_review_key
 from .mesh import REVIEW_FORMAT, build_from_grid
 from .model import Material, Model
+from .photo_review import (PhotoWallLandmarks, compound_window_ids, consistent_window_centers, image_part, merge_projected_review,
+                           numbered_source, request_projected_review, review_inputs)
 from .refine import SurfaceRegion, apply_regions, numbered_view
 from .surface_review import GEMINI_MODEL, JOB_FORMAT, draft_materials, load_grid, write_json
 from .surfaces import exposed_levels, move_boundary, surface_steps
+from .textures import match_colors
 from .topology import keeps_connections
-from .windows import Coordinate, candidate_walls, visible_face_ids, wall_faces, wall_panel, window_preview
+from .windows import (Coordinate, Point, candidate_walls, connected_wall_faces, extend_to_recess,
+                      project_outline, projected_mask_outline, recessed_wall_masks, valid_outline, visible_face_ids, wall_faces,
+                      wall_panel, wall_projection, window_cells, window_mask_cells, window_preview, within)
 
 
 WindowBounds = tuple[Coordinate, Coordinate, Coordinate, Coordinate]
@@ -100,12 +108,45 @@ class RoofMaterial(Model):
     material: Material
 
 
-class PhotoLayout(Model):
+class PhotoMaterials(Model):
     wall_material: Material
     base_material: Material
     roof_material: Material
     roofs: list[RoofMaterial]
+
+
+class PhotoLayout(PhotoMaterials):
     walls: list[PhotoWall]
+
+
+class ProjectedWindow(Model):
+    id: str = Field(min_length=1, max_length=48)
+    wall: StrictInt | None
+    view: StrictInt | None
+    photo_outline_xy: list[Point] = Field(min_length=3, max_length=16)
+    clay_outline_xy: list[Point] | None = Field(min_length=3, max_length=16)
+    trim_color: str | None
+
+
+class ProjectedPhotoLayout(PhotoMaterials):
+    walls: list[PhotoWallLandmarks]
+    features: list[ProjectedWindow]
+
+    @field_validator('features', mode='before')
+    @classmethod
+    def keep_valid_features(cls, value, info: ValidationInfo):
+        if not isinstance(value, list) or info.context is None:
+            return value
+        skipped = info.context['skipped_windows']
+        valid = []
+        for index, proposal in enumerate(value, 1):
+            try:
+                valid.append(ProjectedWindow.model_validate(proposal))
+            except ValidationError:
+                feature_id = proposal.get('id') if isinstance(proposal, dict) else None
+                skipped.append({'name': feature_id if isinstance(feature_id, str) else f'window {index}',
+                                'reason': 'invalid_window_proposal'})
+        return valid
 
 
 def measured_walls(original, grid, views):
@@ -248,15 +289,16 @@ def window_grid(window, wall, row=None):
     return cells, interior[mask]
 
 
-def apply_photo_layout(original, depths, regions, walls, roofs, layout):
+def apply_photo_layout(original, depths, regions, walls, roofs, layout, *, align_walls=True, protected_air=None):
     wall_ids = [wall.wall for wall in layout.walls]
     roof_ids = [roof.roof for roof in layout.roofs]
     if (len(set(wall_ids)) != len(wall_ids) or not set(wall_ids) <= walls.keys()
             or len(set(roof_ids)) != len(roof_ids) or not set(roof_ids) <= set(range(1, len(roofs) + 1))):
         raise ValueError('사진 배치 응답에 중복되거나 표시되지 않은 벽·지붕 번호가 있습니다.')
     certain = {i for i, region in enumerate(regions, 1) if region.kind in {'footing', 'roof', 'floor'}}
-    occupied, surface_report = apply_regions(original, depths, regions, certain)
-    occupied = align_facades(occupied, [walls[number] for number in wall_ids], depths)
+    occupied, surface_report = apply_regions(original, depths, regions, certain, protected_air=protected_air)
+    if align_walls:
+        occupied = align_facades(occupied, [walls[number] for number in wall_ids], depths)
 
     colors = np.full(occupied.shape, layout.wall_material, dtype='<U19')
     base = max(1, round(occupied.shape[1] * .12))
@@ -336,10 +378,163 @@ def apply_photo_layout(original, depths, regions, walls, roofs, layout):
     return occupied, before_windows, colors, {'applied': applied, 'panels': panels, 'skipped': skipped}, surface_report
 
 
-def image_part(image):
-    buffer = BytesIO()
-    image.convert('RGB').save(buffer, format='JPEG', quality=94)
-    return {'inlineData': {'mimeType': 'image/jpeg', 'data': b64encode(buffer.getvalue()).decode('ascii')}}
+def place_projected_window(window, landmarks, walls, visible, support, *, solid_glass=False):
+    view, number = window.view, window.wall
+    photo = valid_outline(window.photo_outline_xy)
+    if view not in visible or window.clay_outline_xy is None:
+        raise ValueError('no_matching_clay_outline')
+    clay = valid_outline(window.clay_outline_xy)
+    face_ids, faces = visible[view]
+    clay_pixels = raster_mask([clay * (RESOLUTION - 1)])
+    if number in support and walls[number].view == view and number in landmarks:
+        try:
+            source = valid_outline(landmarks[number])
+            if not within(photo, source):
+                raise ValueError('photo_outline_leaves_landmarks')
+            transform = wall_projection(source, walls[number].corners)
+            mapped = project_outline(photo, transform)
+            if np.any((mapped < 0) | (mapped > 1)):
+                raise ValueError('projection_outside_view')
+            if overlap(clay_pixels, raster_mask([mapped * (RESOLUTION - 1)])) >= .5:
+                cells, glass = window_cells(mapped, face_ids, faces, support[number], thin_glazing=True,
+                                            solid_glass=solid_glass)
+                return number, mapped, cells, glass, 'photo_projection'
+        except ValueError:
+            pass
+
+    candidates = []
+    for candidate, mask in support.items():
+        if walls[candidate].view != view:
+            continue
+        try:
+            cells, glass = window_cells(clay, face_ids, faces, mask, thin_glazing=True, solid_glass=solid_glass)
+        except ValueError:
+            continue
+        supported_pixels = int(np.count_nonzero(clay_pixels & mask[face_ids]))
+        candidates.append((supported_pixels, candidate, cells, glass))
+    candidates.sort(key=lambda item: -item[0])
+    if not candidates:
+        raise ValueError('no_matching_visible_wall')
+    pixels, candidate, cells, glass = candidates[0]
+    if (len(candidates) > 1 and pixels - candidates[1][0] < .1 * clay_pixels.sum()
+            and set(map(tuple, cells)) != set(map(tuple, candidates[1][2]))):
+        raise ValueError('ambiguous_visible_wall')
+    return candidate, clay, cells, glass, 'clay_outline'
+
+
+@dataclass(frozen=True)
+class ProjectedPlacement:
+    window: ProjectedWindow
+    wall: int
+    outline: np.ndarray
+    cells: np.ndarray
+    glass: np.ndarray
+    method: str
+
+
+def disputed_placements(placements):
+    footprints = [set(map(tuple, placement.cells)) for placement in placements]
+    glazing = [set(map(tuple, placement.cells[placement.glass])) for placement in placements]
+    disputes = [(left, right) for left, right in combinations(range(len(placements)), 2)
+                if glazing[left] & footprints[right] or glazing[right] & footprints[left]]
+    if not disputes:
+        return set()
+    affected_walls = {placements[index].wall for pair in disputes for index in pair}
+    trusted = set()
+    for wall in affected_walls:
+        group = [index for index, placement in enumerate(placements) if placement.wall == wall]
+        centers = []
+        for field in ('photo_outline_xy', 'clay_outline_xy'):
+            polygons = [getattr(placements[index].window, field) for index in group]
+            centers.append(np.array([(np.min(poly, axis=0) + np.max(poly, axis=0)) / 2000 for poly in polygons]))
+        agreement = consistent_window_centers(*centers)
+        trusted.update(index for index, agrees in zip(group, agreement) if agrees)
+    unresolved = set()
+    for left, right in disputes:
+        if (left in trusted) == (right in trusted):
+            unresolved.update((left, right))
+        else:
+            unresolved.add(right if left in trusted else left)
+    return unresolved
+
+
+def paint_projected_windows(occupied, grid, before, walls, layout, *, depths=None, solid_glass=False, rows=()):
+    result = before.copy()
+    landmarks = {wall.wall: wall.photo_corners_xy for wall in layout.walls if wall.photo_corners_xy is not None}
+    views = {window.view for window in layout.features} & {wall.view for wall in walls.values()}
+    visible = {view: visible_face_ids(occupied, grid, clay_yaw(view)) for view in views}
+    support = {number: connected_wall_faces(wall, *visible[wall.view], occupied.shape)
+               for number, wall in walls.items() if wall.view in visible}
+    if (solid_glass and layout.roof_material not in {layout.wall_material, layout.base_material}
+            and all(wall.material != layout.roof_material for wall in layout.walls)):
+        for number, mask in support.items():
+            _, faces = visible[walls[number].view]
+            mask[mask] &= before[tuple(faces[mask, 2:].T)] != layout.roof_material
+    claimed = np.zeros_like(occupied)
+    compounds = compound_window_ids(layout.features) if depths is not None else set()
+    recesses, placements = {}, []
+    applied, skipped = [], []
+    for window in layout.features:
+        record = {'name': window.id, 'view': window.view, 'proposed_wall': window.wall,
+                  'photo_polygon': window.photo_outline_xy, 'clay_polygon': window.clay_outline_xy}
+        try:
+            if window.id in compounds:
+                raise ValueError('photo_outline_contains_other_windows')
+            wall, outline, cells, glass, method = place_projected_window(window, landmarks, walls, visible, support,
+                                                                       solid_glass=solid_glass)
+            if depths is not None and method == 'clay_outline':
+                surface = walls[wall]
+                face_ids, faces = visible[window.view]
+                if wall not in recesses:
+                    recesses[wall] = recessed_wall_masks(surface, face_ids, faces, support[wall],
+                                                         depths[surface.axis][surface.side])
+                recess = extend_to_recess(outline, recesses[wall])
+                if recess is not None:
+                    cells, glass = window_mask_cells(recess, face_ids, faces, support[wall], thin_glazing=True,
+                                                     solid_glass=solid_glass)
+                    outline, method = projected_mask_outline(recess), 'clay_recess'
+                    record['proposed_clay_polygon'] = window.clay_outline_xy
+        except ValueError as exc:
+            skipped.append({**record, 'reason': str(exc)})
+            continue
+        placements.append((ProjectedPlacement(window, wall, outline, cells, glass, method), record))
+    candidates = [placement for placement, _ in placements]
+    candidates, row_reports, rejected_rows = separate_window_rows(candidates, rows, walls)
+    eligible = [index for index in range(len(candidates)) if index not in rejected_rows]
+    disputed = ({eligible[i] for i in disputed_placements([candidates[j] for j in eligible])}
+                if depths is not None else set())
+    for index, (placement, (_, record)) in enumerate(zip(candidates, placements)):
+        if index in rejected_rows:
+            skipped.append({**record, 'reason': 'row_windows_inseparable'})
+            continue
+        if index in disputed:
+            skipped.append({**record, 'reason': 'disputed_clay_opening'})
+            continue
+        cells, glass = placement.cells, placement.glass
+        shared = claimed[tuple(cells.T)]
+        if (shared & (glass | (result[tuple(cells.T)] == 'glass'))).any():
+            skipped.append({**record, 'reason': 'window_overlaps_another'})
+            continue
+        cells, glass = cells[~shared], glass[~shared]
+        frame = None
+        if not solid_glass:
+            try:
+                rgb = ImageColor.getrgb(placement.window.trim_color or '#24282c')[:3]
+            except ValueError:
+                rgb = (36, 40, 44)
+            frame = str(match_colors(np.asarray([rgb], dtype=np.uint8))[0])
+        result[tuple(cells.T)] = 'glass' if solid_glass else np.where(glass, 'glass', frame)
+        claimed[tuple(cells.T)] = True
+        applied.append({**record, 'wall': placement.wall, 'method': placement.method, 'frame_material': frame,
+                        'clay_polygon': np.rint(placement.outline * 1000).astype(int).tolist(),
+                        'glass_blocks': int(glass.sum()), 'frame_blocks': int((~glass).sum())})
+    report = {'applied': applied, 'skipped': skipped}
+    if row_reports:
+        applied_ids = {item['name'] for item in applied}
+        for row in row_reports:
+            row['applied_ids'] = [label for label in row['ordered_ids'] if label in applied_ids]
+        report['rows'] = row_reports
+    return result, report
 
 
 def front_wall_panel(clay, wall, grid, number, visible):
@@ -467,7 +662,7 @@ def read_photo_layout(response, walls):
     return layout.model_copy(update={'walls': list(by_wall.values())}), skipped
 
 
-def finish_photo_layout(directory, *, response_path=None, views=None):
+def finish_photo_layout(directory, *, response_path=None, views=None, projected=False, facade=False):
     job = json.loads((directory / 'review.json').read_text(encoding='utf-8'))
     if job.get('format') != JOB_FORMAT:
         raise ValueError('보정 검토 초안 형식이 올바르지 않습니다.')
@@ -481,29 +676,85 @@ def finish_photo_layout(directory, *, response_path=None, views=None):
     views = list(dict.fromkeys(views or sorted(aligned)))
     if not views or not set(views) <= aligned:
         raise ValueError('GLB와 정렬된 Clay 시점을 지정해 주세요.')
-    _, _, grid, original, depths, regions = load_grid(mesh, job['extent'], job['front_yaw'])
+    vertices, triangles, grid, original, depths, regions = load_grid(mesh, job['extent'], job['front_yaw'])
     texture = draft_materials(mesh, grid)
     walls, roofs = measured_walls(original, grid, views), roof_sections(original)
-    pending = directory / 'photo-layout-response.json'
+    if facade:
+        projected = True
+        apertures = through_apertures(original, depths)
+        view_apertures = aperture_views(apertures, vertices, triangles, grid, views)
+        inputs = review_inputs(directory, views, job['mesh_sha256'])
+        pending = directory / 'facade-review-response.json'
+    else:
+        pending = directory / ('photo-clay-response.json' if projected else 'photo-layout-response.json')
     if response_path is not None or pending.is_file():
         saved = json.loads((response_path or pending).read_text(encoding='utf-8-sig'))
         if not isinstance(saved, dict):
             raise ValueError('저장된 Gemini 응답 형식이 올바르지 않습니다.')
         if 'response' in saved and saved.get('views') != views:
             raise ValueError('기존 Gemini 응답을 받은 Clay 시점으로 다시 실행해 주세요.')
+        if facade and 'inputs' in saved and saved['inputs'] != inputs:
+            raise ValueError('저장된 외벽 검토 응답과 사진·GLB·Clay가 일치하지 않습니다.')
         response = saved.get('response', saved)
         source = 'replay'
     else:
-        response = request_photo_layout(directory, original, grid, views, walls, roofs, texture)
+        if facade:
+            response = request_facade_review(directory, views, walls, view_apertures)
+        elif projected:
+            response = request_projected_review(directory, views, walls, job['mesh_sha256'])
+        else:
+            response = request_photo_layout(directory, original, grid, views, walls, roofs, texture)
         source = 'api'
         with TemporaryDirectory(prefix='.photo-layout-response-', dir=directory) as work:
             saved = Path(work) / pending.name
-            write_json(saved, {'views': views, 'response': response})
+            write_json(saved, {'views': views, 'response': response, **({'inputs': inputs} if facade else {})})
             saved.replace(pending)
-    layout, invalid = read_photo_layout(response, walls)
-    final, before_windows, colors, windows, report = apply_photo_layout(original, depths, regions, walls, roofs, layout)
+    detection, joint_report, protected_air = None, None, None
+    photo = directory / 'photo.jpg'
+    if projected:
+        invalid = []
+        if facade:
+            joint = read_plan(response, FacadeReview, context=invalid)
+            features, openings, skipped, measured, protected_air = verify_facade_features(
+                joint.features, apertures, view_apertures, walls, grid, original, depths)
+            invalid.extend(item for item in skipped if item['kind'] == 'window')
+            joint_report = {'confirmed_openings': openings, 'measured_through_openings': measured,
+                            'unresolved': [item for item in skipped if item['kind'] != 'window'],
+                            'protected_air_blocks': int(protected_air.sum())}
+            layout = ProjectedPhotoLayout.model_validate(joint.model_dump(exclude={'features', 'rows'})
+                                                         | {'features': features, 'roofs': []})
+        elif 'photo_response' in response:
+            inputs = review_inputs(directory, views, job['mesh_sha256'])
+            merged, detection = merge_projected_review(response, inputs, walls, invalid)
+            layout = ProjectedPhotoLayout.model_validate(merged)
+        else:
+            layout = read_plan(response, ProjectedPhotoLayout, context={'skipped_windows': invalid})
+        wall_styles = {wall.wall: PhotoWall(wall=wall.wall, material=wall.material, windows=[])
+                       for wall in layout.walls if wall.wall in walls}
+        palette = PhotoLayout(wall_material=layout.wall_material, base_material=layout.base_material,
+                              roof_material=layout.roof_material,
+                              roofs=[roof for number, roof in {roof.roof: roof for roof in layout.roofs}.items()
+                                     if 1 <= number <= len(roofs)], walls=list(wall_styles.values()))
+        final, before_windows, _, _, report = apply_photo_layout(original, depths, regions, walls, roofs, palette,
+                                                                align_walls=False, protected_air=protected_air)
+        colors, windows = paint_projected_windows(final, grid, before_windows, walls, layout,
+                                                  depths=depths if facade or detection is not None else None,
+                                                  solid_glass=facade, rows=joint.rows if facade else ())
+    else:
+        layout, invalid = read_photo_layout(response, walls)
+        final, before_windows, colors, windows, report = apply_photo_layout(original, depths, regions, walls, roofs, layout)
     windows['views'] = views
     windows['skipped'][:0] = invalid
+    preview = windows
+    if joint_report is not None:
+        confirmed = joint_report['confirmed_openings']
+        annotated = {(item['view'], item['aperture']) for item in confirmed if 'aperture' in item}
+        measured_previews = [
+            {'view': view, 'clay_polygon': np.rint(projected_mask_outline(pixels) * 1000).astype(int).tolist()}
+            for view, candidates in view_apertures.items() for index, pixels in candidates.items()
+            if (view, index) not in annotated]
+        preview = windows | {'openings': [*confirmed, *measured_previews],
+                             'skipped': windows['skipped'] + joint_report['unresolved']}
     before, after = build_from_grid(original, texture), build_from_grid(final, colors)
     with TemporaryDirectory(prefix='.photo-layout-', dir=directory) as work:
         stage = Path(work) / 'result'
@@ -513,15 +764,26 @@ def finish_photo_layout(directory, *, response_path=None, views=None):
         write_json(stage / 'blocks-before.json', before.as_dict())
         write_json(stage / 'blocks.json', after.as_dict())
         write_json(stage / 'gemini-response.json', response)
+        if detection is not None:
+            write_json(stage / 'photo-clay-source-response.json', response['photo_response'])
+            write_json(stage / 'photo-clay-match-response.json', response['clay_response'])
+            numbered_source(photo, {window.id: window for window in layout.features}).save(stage / 'photo-windows.jpg',
+                                                                                         quality=94)
         write_json(stage / 'mesh-review.json', {
             **job, 'format': REVIEW_FORMAT, 'photo': 'photo.jpg', 'size': grid.size.tolist(),
             'before_count': len(before.blocks), 'after_count': len(after.blocks),
             'gemini': {'source': source, **report}, 'windows': windows,
             'photo_layout': layout.model_dump(mode='json'),
+            **({'window_review': detection} if detection is not None else {}),
+            **({'facade_review': joint_report} if joint_report is not None else {}),
             'correction': {'added': int(np.count_nonzero(final & ~original)),
                            'removed': int(np.count_nonzero(original & ~final))},
         })
         window_preview(directory / 'photo.jpg', directory / 'clay', final, grid, before_windows, colors,
-                       windows).save(stage / 'windows-preview.jpg', quality=94)
+                       preview).save(stage / 'windows-preview.jpg', quality=94)
         stage.rename(out)
-    print(f'사진 기준 배치 - 창문 {len(windows["applied"])}개 적용, {len(windows["skipped"])}개 보류, {out}')
+    if joint_report is not None:
+        print(f'사진·Clay 공동 검토 - 창문 {len(windows["applied"])}개, 관통부 '
+              f'{len(joint_report["measured_through_openings"])}개 보호, {out}')
+    else:
+        print(f'사진 기준 배치 - 창문 {len(windows["applied"])}개 적용, {len(windows["skipped"])}개 보류, {out}')

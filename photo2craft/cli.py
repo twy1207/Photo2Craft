@@ -90,6 +90,8 @@ def main():
     finish.add_argument('--response', type=Path, help='replay a saved Gemini REST response offline')
     finish.add_argument('--windows', action='store_true', help='also transfer visible windows from the source photo')
     finish.add_argument('--photo-layout', action='store_true', help='use photo-led materials and straight wall-grid windows')
+    finish.add_argument('--photo-clay', action='store_true', help='match whole photo window outlines to visible Clay wall faces')
+    finish.add_argument('--facade-review', action='store_true', help='review glazed windows and open space with both photo and Clay')
     finish.add_argument('--window-view', type=int, choices=range(8), action='append',
                         help='restrict window alignment to a given Clay view, repeatable')
     m = sub.add_parser('generate-mesh', help='generate a GLB and Clay views with TRELLIS.2 ZeroGPU')
@@ -121,9 +123,10 @@ def main():
                 if args.command == 'prepare-mesh-review':
                     prepare_review(args.mesh, args.out, photo=args.photo, clay=args.clay,
                                    extent=args.extent, front_yaw=args.front_yaw)
-                elif args.photo_layout:
+                elif args.photo_layout or args.photo_clay or args.facade_review:
                     from .photo_layout import finish_photo_layout
-                    finish_photo_layout(args.directory, response_path=args.response, views=args.window_view)
+                    finish_photo_layout(args.directory, response_path=args.response, views=args.window_view,
+                                        projected=args.photo_clay, facade=args.facade_review)
                 else:
                     views = args.window_view or ([] if args.windows else None)
                     finish_review(args.directory, response_path=args.response, window_views=views)

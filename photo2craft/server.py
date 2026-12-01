@@ -86,6 +86,11 @@ class ExampleCatalog:
                 'scene': result.as_dict(),
                 'colors': {f'minecraft:{name}': value for name, value in COLORS.items()},
             }
+        bundled = root / 'gothic-mesh'
+        if (bundled / 'mesh-review.json').is_file():
+            credit = json.loads((bundled / 'source.json').read_text(encoding='utf-8'))
+            self.add_mesh_result(bundled, building='gothic-mesh', title='고딕 주택 GLB 예제',
+                                 credit=credit, first=True)
 
     def listing(self):
         return {'examples': [{k: entry.get(k) for k in ('id', 'building', 'title', 'variant', 'extent')}
@@ -143,9 +148,17 @@ class ExampleCatalog:
                      else f'{source}의 표면을 흰색 콘크리트 블록으로 옮겼습니다.']
             if version == 'after' and report.get('photo_layout'):
                 notes = ['원본 사진을 기준으로 부위별 재질과 직선 창틀을 배치했습니다.']
+            if version == 'after' and (facade := report.get('facade_review')):
+                count = len(report.get('windows', {}).get('applied', []))
+                notes = [f'사진과 Clay를 검토해 유리창 {count}곳을 배치했습니다.']
+                passages = len(facade['measured_through_openings'])
+                entrances = sum(item['method'] == 'open_entrance' for item in facade['confirmed_openings'])
+                held = len(facade['unresolved']) + len(report.get('windows', {}).get('skipped', []))
+                notes.append(f'관통부 {passages}곳, 열린 입구 {entrances}곳을 보호했습니다. 후보 {held}곳을 보류했습니다.')
             if version == 'after' and report.get('gemini', {}).get('source') == 'api':
                 notes.append('Gemini가 검토한 최종 결과입니다.')
-            if version == 'after' and (windows := report.get('windows', {}).get('applied')):
+            if (version == 'after' and not report.get('facade_review')
+                    and (windows := report.get('windows', {}).get('applied'))):
                 notes.append(f'원본 사진에서 창문 {len(windows)}개를 옮겼습니다.')
             correction = report.get('correction')
             if version == 'after' and correction and any(correction.values()):

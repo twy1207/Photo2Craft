@@ -77,7 +77,7 @@ def surface_regions(original, depths):
                                                min(map(tuple, region.surface))))
 
 
-def apply_regions(original, depths, regions, flatten):
+def apply_regions(original, depths, regions, flatten, *, protected_air=None):
     result = original.copy()
     applied, skipped = [], []
     protected = np.zeros_like(original)
@@ -89,6 +89,9 @@ def apply_regions(original, depths, regions, flatten):
         if number not in flatten:
             continue
         added, removed = tuple(region.added.T), tuple(region.removed.T)
+        if protected_air is not None and protected_air[added].any():
+            skipped.append({'region': number, 'reason': 'protected_opening'})
+            continue
         if protected[removed].any() or protected[added].any():
             skipped.append({'region': number, 'reason': 'protected_or_already_changed'})
             continue

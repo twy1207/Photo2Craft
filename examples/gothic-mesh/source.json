@@ -1,0 +1,15 @@
+{
+  "page": "https://commons.wikimedia.org/wiki/File:American_Gothic_House_-_front_of_house.jpg",
+  "download": "https://upload.wikimedia.org/wikipedia/commons/e/e5/American_Gothic_House_-_front_of_house.jpg?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=original",
+  "author": "Ser Amantio di Nicolao",
+  "license": "CC0-1.0",
+  "modifications": "Resized and JPEG re-encoded for the archived GLB review",
+  "original_sha256": "be75fb42209f94ec50c8cc5f00642bb572fc8065174333f3d822ef6d22854534",
+  "photo_sha256": "f48b286c7d9b880cb298c3c195263cc4b0e7215851e2e429e76f461af39efca5",
+  "mesh_sha256": "9ceef6df579a4a0d0c1c1228123d3272d5b31bd9cc58c6cf502d02f8a655b32e",
+  "generator": "Microsoft TRELLIS.2 on Hugging Face Spaces",
+  "generator_page": "https://huggingface.co/spaces/microsoft/TRELLIS.2",
+  "generator_license": "https://github.com/microsoft/TRELLIS.2/blob/main/LICENSE",
+  "review_model": "gemini-3.5-flash-lite",
+  "review_input": "Saved joint photo and Clay decision"
+}

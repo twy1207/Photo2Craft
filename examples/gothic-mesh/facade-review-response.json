@@ -1,0 +1,32 @@
+{
+  "views": [
+    2,
+    1
+  ],
+  "response": {
+    "candidates": [
+      {
+        "finishReason": "STOP",
+        "content": {
+          "parts": [
+            {
+              "text": "{\n  \"wall_material\": \"white_concrete\",\n  \"base_material\": \"gray_concrete\",\n  \"roof_material\": \"deepslate_tiles\",\n  \"walls\": [\n    {\n      \"wall\": 1,\n      \"photo_corners_xy\": [\n        [324, 381],\n        [794, 532],\n        [794, 874],\n        [324, 694]\n      ],\n      \"material\": \"white_concrete\"\n    },\n    {\n      \"wall\": 2,\n      \"photo_corners_xy\": [\n        [794, 532],\n        [912, 574],\n        [912, 831],\n        [794, 874]\n      ],\n      \"material\": \"white_concrete\"\n    },\n    {\n      \"wall\": 3,\n      \"photo_corners_xy\": null,\n      \"material\": \"white_concrete\"\n    },\n    {\n      \"wall\": 4,\n      \"photo_corners_xy\": null,\n      \"material\": \"white_concrete\"\n    },\n    {\n      \"wall\": 5,\n      \"photo_corners_xy\": null,\n      \"material\": \"white_concrete\"\n    }\n  ],\n  \"features\": [\n    {\n      \"id\": \"f1\",\n      \"kind\": \"window\",\n      \"wall\": 1,\n      \"view\": 2,\n      \"photo_outline_xy\": [\n        [480, 185],\n        [579, 185],\n        [579, 430],\n        [529, 430],\n        [480, 360]\n      ],\n      \"clay_outline_xy\": [\n        [485, 452],\n        [567, 452],\n        [567, 602],\n        [526, 602],\n        [485, 542]\n      ]\n    },\n    {\n      \"id\": \"f2\",\n      \"kind\": \"window\",\n      \"wall\": 1,\n      \"view\": 2,\n      \"photo_outline_xy\": [\n        [463, 545],\n        [518, 545],\n        [518, 770],\n        [463, 770]\n      ],\n      \"clay_outline_xy\": [\n        [503, 725],\n        [559, 725],\n        [559, 770],\n        [503, 770]\n      ]\n    },\n    {\n      \"id\": \"f3\",\n      \"kind\": \"window\",\n      \"wall\": 1,\n      \"view\": 2,\n      \"photo_outline_xy\": [\n        [526, 545],\n        [592, 545],\n        [592, 770],\n        [526, 770]\n      ],\n      \"clay_outline_xy\": [\n        [522, 725],\n        [561, 725],\n        [561, 770],\n        [522, 770]\n      ]\n    },\n    {\n      \"id\": \"f4\",\n      \"kind\": \"window\",\n      \"wall\": 2,\n      \"view\": 2,\n      \"photo_outline_xy\": [\n        [563, 563],\n        [588, 563],\n        [588, 779],\n        [563, 779]\n      ],\n      \"clay_outline_xy\": [\n        [660, 657],\n        [696, 657],\n        [696, 783],\n        [660, 783]\n      ]\n    },\n    {\n      \"id\": \"f5\",\n      \"kind\": \"window\",\n      \"wall\": 2,\n      \"view\": 2,\n      \"photo_outline_xy\": [\n        [591, 591],\n        [608, 591],\n        [608, 779],\n        [591, 779]\n      ],\n      \"clay_outline_xy\": [\n        [722, 613],\n        [761, 613],\n        [761, 724],\n        [722, 724]\n      ]\n    },\n    {\n      \"id\": \"f6\",\n      \"kind\": \"opening\",\n      \"wall\": null,\n      \"view\": 2,\n      \"photo_outline_xy\": [\n        [720, 719],\n        [728, 719],\n        [728, 755],\n        [720, 755]\n      ],\n      \"clay_outline_xy\": [\n        [725, 719],\n        [733, 719],\n        [733, 756],\n        [725, 756]\n      ]\n    }\n  ]\n}"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "inputs": {
+    "views": [
+      2,
+      1
+    ],
+    "mesh_sha256": "9ceef6df579a4a0d0c1c1228123d3272d5b31bd9cc58c6cf502d02f8a655b32e",
+    "photo_sha256": "f48b286c7d9b880cb298c3c195263cc4b0e7215851e2e429e76f461af39efca5",
+    "clay_sha256": {
+      "2": "c2662f0b38ee8b90c5337f93c27459afcb02df9b86edfdd0d9122583f0e8911a",
+      "1": "184e47e8086200880a10ebbf02beb8d37b01dd1f5bd5d7a40df0d96eaf69ced2"
+    }
+  }
+}

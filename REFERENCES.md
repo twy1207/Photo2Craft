@@ -8,9 +8,9 @@
 | Pydantic 2.14.3 | 계획 구조와 관계 검증 | [Pydantic](https://github.com/pydantic/pydantic), [MIT](https://github.com/pydantic/pydantic/blob/main/LICENSE) |
 | pytest 9.2.0 | 최소 회귀 검증, 개발 의존성 | [pytest](https://github.com/pytest-dev/pytest), MIT |
 | Three.js 0.187.0 | 브라우저의 블록 3D 렌더링·OrbitControls | [공식 저장소](https://github.com/mrdoob/three.js), MIT. 원문 [LICENSE](photo2craft/web/vendor/three/LICENSE) 동봉 |
-| Gradio Client 2.7.2 | TRELLIS.2 전처리·생성·추출 세션과 파일 다운로드 | [Gradio Python Client](https://www.gradio.app/docs/python-client/client), Apache-2.0 |
+| Gradio Client 2.7.2 | TRELLIS.2 전처리·GLB 생성 호출과 파일 다운로드 | [Gradio Python Client](https://www.gradio.app/docs/python-client/client), Apache-2.0 |
 | Hugging Face Hub 2.4.0 | 로컬 토큰과 ZeroGPU 무료 잔량 조회 | [공식 Python 클라이언트](https://github.com/huggingface/huggingface_hub), Apache-2.0 |
-| TRELLIS.2 Space | 사진 전처리, 메시 생성, Clay 미리보기와 GLB 추출 | [Space 소스](https://huggingface.co/spaces/microsoft/TRELLIS.2/blob/main/app.py), [코드 라이선스 MIT](https://github.com/microsoft/TRELLIS.2/blob/main/LICENSE), [모델 카드 MIT](https://huggingface.co/microsoft/TRELLIS.2-4B) |
+| TRELLIS.2 Space | 사진 전처리와 GLB 생성, 동봉된 Clay 이미지의 출처 | [Space 소스](https://huggingface.co/spaces/microsoft/TRELLIS.2/blob/main/app.py), [코드 라이선스 MIT](https://github.com/microsoft/TRELLIS.2/blob/main/LICENSE), [모델 카드 MIT](https://huggingface.co/microsoft/TRELLIS.2-4B) |
 | NumPy 2.5.5 | 삼각형과 블록의 교차 계산, Clay 실루엣 비교 | [공식 저장소](https://github.com/numpy/numpy), [BSD-3-Clause](https://github.com/numpy/numpy/blob/main/LICENSE.txt) |
 | trimesh 5.2.2 | GLB 삼각형과 장면 좌표 읽기 | [공식 저장소와 MIT 라이선스](https://github.com/mikedh/trimesh) |
 

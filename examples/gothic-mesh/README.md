@@ -18,7 +18,7 @@ Copy-Item -LiteralPath examples\gothic-mesh -Destination outputs\gothic-glb-repl
 
 ## 편집본과 Java 파일
 
-`java/blocks-edited.json`은 브라우저에서 한 블록을 제거하고 저장한 6,912블록 예제다. 이 편집본을 Java 26.3의 블록 상태 형식으로 내보낸 [데이터팩 ZIP](java/photo2craft-building.zip)과 [구조물 NBT](java/building.nbt)를 동봉했다. 설치된 26.3의 구조물 로더로 ZIP을 읽어 모든 좌표와 재질이 편집본과 일치함을 확인했다.
+`java/blocks-edited.json`은 브라우저에서 한 블록을 제거하고 저장한 6,912블록 예제다. 동봉한 데이터팩 ZIP에는 이 편집본을 Java 26.3 형식으로 내보낸 구조물 NBT가 들어 있다. 설치된 26.3의 구조물 로더로 ZIP을 읽어 모든 좌표와 재질이 편집본과 일치함을 확인했다. [데이터팩 ZIP](java/photo2craft-building.zip)
 
 ZIP을 Minecraft Java Edition 26.3 테스트 월드의 `datapacks` 폴더에 넣고 `/reload`를 실행한다. 이전 ZIP으로 시험했다면 수정본으로 교체한다. 빈 곳에서 `/place template photo2craft:building ~ ~ ~`로 배치한다. 수정본의 실제 게임 배치는 사용자 확인 단계다.
 

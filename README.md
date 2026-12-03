@@ -3,7 +3,7 @@
 건물 사진의 비율과 특징을 Minecraft 블록 건축물로 옮기는 프로젝트다.
 
 - **웹 데모**에서는 동봉된 고딕 GLB 결과를 사진 및 Clay와 비교할 수 있다. 블록을 편집하고 Java 데이터팩을 내려받을 수 있다.
-- **사진 생성 CLI**는 공식 TRELLIS.2 Space에서 GLB와 Clay 미리보기를 받는다. 주택 렌더로 해상도 512 생성을 확인했다.
+- **사진 생성 CLI**는 공식 TRELLIS.2 Space에 해상도 512로 GLB 생성을 요청한다.
 - **GLB 변환 CLI**는 메시를 블록으로 옮기고 Clay 윤곽과 GLB의 넓은 표면을 기준으로 다듬는다. 웹에서 같은 시점의 보정 전후를 비교할 수 있다.
 - **Java Edition 26.3 내보내기**는 웹 편집본을 데이터팩 ZIP으로 내려받고, 블록 JSON을 CLI에서 NBT와 ZIP으로 변환할 수 있다. [검증 결과](EXPERIMENTS.md)
 
@@ -21,13 +21,13 @@ py -3.12 -m venv .venv
 
 **고딕 주택 GLB 예제**에서 사진·Clay·48블록 보정 전후를 비교한다. 다른 건물은 동봉된 계획이나 개발 환경에서 준비한 GLB 결과로 볼 수 있다. [키 없는 GLB 재현과 Java 예제](examples/gothic-mesh/README.md)
 
-동봉된 계획 예제를 CLI에서 재생성하려면 아래 명령을 실행한다. 출력 폴더의 `blocks.json`에는 좌표와 재질이 들어간다. [동봉 예제 검증](docs/validation/viewer-20261123.md)
+동봉된 계획 예제를 CLI에서 재생성하려면 아래 명령을 실행한다. 출력 폴더의 `blocks.json`에는 좌표와 재질이 들어간다. [동봉 예제 검증](EXPERIMENTS.md#동봉-계획-기반-데모)
 
 ```powershell
 .\.venv\Scripts\python.exe -m photo2craft.cli build examples\gothic\run-04\plan.json --photo examples\gothic\run-04\input.jpg --out outputs\gothic-demo
 ```
 
-## 사진으로 GLB와 Clay 요청
+## 사진으로 GLB 요청
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[trellis]"
@@ -37,17 +37,19 @@ py -3.12 -m venv .venv
 
 `HF token:`에 무료 계정 토큰을 하나씩 붙여넣고 마지막에 빈 Enter를 누른다. 토큰은 프로젝트 밖의 `%USERPROFILE%\.photo2craft\hf-tokens.txt`에 저장된다. 저장 개수는 `trellis-auth --list`로 확인한다. 세분화 토큰에는 ZeroGPU 잔량을 조회할 권한이 필요하다. [Hugging Face 잔량 조회 안내](https://huggingface.co/docs/huggingface_hub/main/guides/manage-spaces#track-your-zerogpu-quota)
 
-CLI는 입력 사진을 공식 TRELLIS.2 Space에 전송한다. 기본값은 **해상도 512, 목표 100,000면, 텍스처 1024, 시드 0**이다. `--resolution 1024`로 비교할 수 있다. 등록 순서대로 무료 GPU 잔량이 60초 이상인 토큰에서 시작하며 Space의 실행 횟수 제한도 적용된다.
+CLI는 입력 사진을 공식 TRELLIS.2 Space에 전송한다. 생성 해상도는 **512**로 고정하며 목표는 100,000면, 텍스처 크기는 1024, 시드는 0이다. 등록 순서대로 공식 Space의 GPU 요청 시간인 240초 이상이 남은 무료 계정을 고른다. Space의 실행 횟수 제한도 적용된다. [공식 Space 코드](https://huggingface.co/spaces/microsoft/TRELLIS.2/blob/main/app.py)
 
-완료하면 `model.glb`, `clay/view-00.jpg`~`view-07.jpg`, `generation.json`을 저장한다. GLB 추출에 실패해도 이미 받은 Clay와 오류 기록은 남긴다. 같은 사진과 설정으로 같은 출력 경로를 사용하면 완료된 결과를 재사용한다.
+GLB 생성이 계정의 GPU 잔량 부족으로 거절되면 같은 전처리 이미지로 다음 무료 계정에서 한 번 더 요청한다. 두 시도가 모두 실패하면 각 계정의 거절 사유와 요청 전 잔량을 출력한다. 요청 시간 자체가 무료 한도를 넘거나 실행 시간이 초과되면 해당 시도에서 종료하고 사유를 출력한다. [ZeroGPU 할당량](https://huggingface.co/docs/hub/spaces-zerogpu#usage-tiers)
+
+완료하면 `model.glb`, `prepared.png`, `generation.json`을 저장한다. 실패하면 시도별 오류 기록과 확보한 전처리 이미지를 출력 폴더에 남긴다. 같은 사진과 설정으로 이미 완료된 출력 경로를 지정하면 저장된 GLB를 재사용한다. 현재 공식 API는 GLB 파일을 반환한다. 이전에 받은 Clay가 있으면 같은 GLB와 함께 비교에 사용할 수 있다.
 
 ## 사진을 기준으로 블록 보정
 
-앞 단계에서 받은 GLB·Clay와 원본 사진으로 검토 초안을 만든다. `--out`에는 새 폴더를 지정한다.
+GLB·Clay와 원본 사진이 함께 있으면 검토 초안을 만들 수 있다. 여기서는 이 입력이 동봉된 고딕 예제를 사용한다. `--out`에는 새 폴더를 지정한다.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[mesh]"
-.\.venv\Scripts\python.exe -m photo2craft.cli prepare-mesh-review .local\trellis\gothic-cli\model.glb --photo examples\gothic\photo.jpg --clay .local\trellis\gothic-cli\clay --out outputs\gothic-review
+.\.venv\Scripts\python.exe -m photo2craft.cli prepare-mesh-review examples\gothic-mesh\model.glb --photo examples\gothic-mesh\photo.jpg --clay examples\gothic-mesh\clay --out outputs\gothic-review
 ```
 
 검토 모델은 `gemini-3.5-flash-lite`다. Google AI Studio에서 결제가 설정되지 않은 프로젝트의 키를 준비해 `gemini-auth`로 등록한다. 키는 화면에 표시되지 않으며 Git에서 제외된 `.local/gemini-key.txt`에 저장된다. 제출용 ZIP에서 이 파일을 제외한다. `GEMINI_FREE_API_KEY` 환경 변수가 있으면 저장된 키보다 우선한다. [Gemini 요금표](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite) · [Gemini 결제 설정](https://aistudio.google.com/docs/billing)
@@ -76,11 +78,11 @@ Gemini가 원본 사진에서 부위별 재질과 창문 위치를 정하면 로
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[mesh]"
-.\.venv\Scripts\python.exe -m photo2craft.cli voxelize .local\trellis\gothic-cli\model.glb --photo examples\gothic\photo.jpg --clay .local\trellis\gothic-cli\clay --out outputs\gothic-mesh
+.\.venv\Scripts\python.exe -m photo2craft.cli voxelize examples\gothic-mesh\model.glb --photo examples\gothic-mesh\photo.jpg --clay examples\gothic-mesh\clay --out outputs\gothic-mesh
 .\.venv\Scripts\python.exe -m photo2craft.cli serve --mesh-result outputs\gothic-mesh
 ```
 
-위 명령은 앞 단계에서 받은 GLB를 사용한다. 다른 GLB로 실행하려면 입력과 출력 경로를 바꾼다. 출력 경로는 새 폴더로 지정한다. `--photo`와 `--clay`는 선택 사항이며, `--clay`에는 같은 GLB와 함께 받은 Clay 폴더를 지정한다. 기본 최장변은 48블록이며 `--extent`로 16~64블록을 설정할 수 있다. `--front-yaw`는 모델을 수평으로 회전하는 각도다.
+다른 GLB로 실행하려면 입력과 출력 경로를 바꾼다. 출력 경로는 새 폴더로 지정한다. `--photo`와 `--clay`는 선택 사항이다. `generate-mesh`로 받은 GLB는 `--clay`를 생략해 변환한다. Clay가 있으면 같은 GLB의 Clay 폴더를 지정한다. 기본 최장변은 48블록이며 `--extent`로 16~64블록을 설정할 수 있다. `--front-yaw`는 모델을 수평으로 회전하는 각도다.
 
 메시 표면을 흰색 콘크리트 블록으로 변환하고 자동 보정을 적용한다. Clay로 외곽 잡음을 정리할 때 GLB에서 이어진 지붕과 벽의 같은 높이의 줄을 보호한다. 이후에는 GLB의 깊이·경사와 블록 연결성을 기준으로 표면을 정리하고, 지면 높이가 확인된 벽 아래 틈을 메운다. `blocks.json`은 최종 결과이며 `blocks-before.json`은 보정 전 변환본이다. [로컬 뷰어](http://127.0.0.1:8000)에서 **보정 전**과 **보정 후**를 같은 Clay 시점으로 비교할 수 있다. 변환과 비교는 API 키 없이 로컬에서 실행한다.
 

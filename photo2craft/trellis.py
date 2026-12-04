@@ -249,6 +249,20 @@ def generate_mesh(photo: Path, out: Path, config: Path | None = None, *, resolut
             "quota_remaining_seconds": {"before_generation": before},
             "attempts": attempts,
         }
+        if error is None:
+            preview = stage.parent / "preview"
+            try:
+                from .clay import render_local_views
+                from .mesh import load_geometry
+
+                vertices, faces = load_geometry(stage / "model.glb")
+                views = render_local_views(vertices, faces, preview)
+                preview.rename(stage / "preview")
+                result["local_preview"] = [f"preview/{path.name}" for path in views.values()]
+            except ImportError:
+                result["local_preview_error"] = 'pip install -e ".[mesh]" 설치가 필요합니다.'
+            except (OSError, ValueError) as exc:
+                result["local_preview_error"] = f"미리보기를 만들지 못했습니다 ({type(exc).__name__})."
         (stage / "generation.json").write_text(
             json.dumps(result, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
@@ -258,3 +272,7 @@ def generate_mesh(photo: Path, out: Path, config: Path | None = None, *, resolut
         saved = "전처리 이미지와 실행 기록" if prepared else "실행 기록"
         raise ValueError(f"{error}\n{saved}을 {out}에 저장했습니다.")
     print(f"GLB 저장 - {out / 'model.glb'}", flush=True)
+    if "local_preview" in result:
+        print(f"로컬 미리보기 8장 - {out / 'preview'}", flush=True)
+    else:
+        print(f"로컬 미리보기 - {result['local_preview_error']}", flush=True)

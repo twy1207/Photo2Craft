@@ -27,10 +27,12 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m photo2craft.cli build examples\gothic\run-04\plan.json --photo examples\gothic\run-04\input.jpg --out outputs\gothic-demo
 ```
 
-## 사진으로 GLB 요청
+## 선택 기능인 TRELLIS.2 GLB 요청
+
+2026년 12월 4일 공식 Space는 해상도 512의 생성에 360초를 요청해 무료 한도 300초를 넘겼다. 저장된 GLB가 있으면 웹과 변환 CLI에서 바로 사용할 수 있다.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -e ".[trellis]"
+.\.venv\Scripts\python.exe -m pip install -e ".[trellis,mesh]"
 .\.venv\Scripts\python.exe -m photo2craft.cli trellis-auth
 .\.venv\Scripts\python.exe -m photo2craft.cli generate-mesh examples\gothic\photo.jpg --out .local\trellis\gothic-cli
 ```
@@ -41,7 +43,7 @@ CLI는 입력 사진을 공식 TRELLIS.2 Space에 전송한다. 생성 해상도
 
 GLB 생성이 계정의 GPU 잔량 부족으로 거절되면 같은 전처리 이미지로 다음 무료 계정에서 한 번 더 요청한다. 두 시도가 모두 실패하면 각 계정의 거절 사유와 요청 전 잔량을 출력한다. 요청 시간 자체가 무료 한도를 넘거나 실행 시간이 초과되면 해당 시도에서 종료하고 사유를 출력한다. [ZeroGPU 할당량](https://huggingface.co/docs/hub/spaces-zerogpu#usage-tiers)
 
-완료하면 `model.glb`, `prepared.png`, `generation.json`을 저장한다. 실패하면 시도별 오류 기록과 확보한 전처리 이미지를 출력 폴더에 남긴다. 같은 사진과 설정으로 이미 완료된 출력 경로를 지정하면 저장된 GLB를 재사용한다. 현재 공식 API는 GLB 파일을 반환한다. 이전에 받은 Clay가 있으면 같은 GLB와 함께 비교에 사용할 수 있다.
+완료하면 `model.glb`, `prepared.png`, `generation.json`을 저장한다. `[mesh]` 의존성이 있으면 같은 GLB에서 렌더링한 8개 시점도 `preview/`에 저장한다. 실패하면 시도별 오류 기록과 확보한 전처리 이미지를 출력 폴더에 남긴다. 같은 사진과 설정으로 이미 완료된 출력 경로를 지정하면 저장된 GLB를 재사용한다.
 
 ## 사진을 기준으로 블록 보정
 

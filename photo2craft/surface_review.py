@@ -13,8 +13,9 @@ from PIL import Image, ImageDraw, ImageOps
 from pydantic import Field, StrictInt
 
 from .analyze import api_schema, generate_content, read_plan
-from .clay import RESOLUTION, clay_alignment
+from .clay import RESOLUTION, clay_alignment, render_local_views
 from .compile import COLORS
+from .floor import apply_floor_plan
 from .gemini_auth import load_review_key
 from .mesh import REVIEW_FORMAT, build_from_grid, clay_images, grid_coordinates, load_geometry, load_mesh, voxelize
 from .model import Material, Model
@@ -78,13 +79,13 @@ def review_views(aligned, original, regions, grid, materials, color_regions):
     return selected, covered, color_covered
 
 
-def review_panel(clay, numbered, color):
+def review_panel(clay, numbered, color, *, reference='Clay'):
     panel = Image.new('RGB', (RESOLUTION * (3 if color is not None else 2), RESOLUTION + 24), (26, 31, 38))
     with Image.open(clay) as source:
         panel.paste(source.convert('RGB').resize((RESOLUTION, RESOLUTION)), (0, 24))
     panel.paste(numbered, (RESOLUTION, 24))
     draw = ImageDraw.Draw(panel)
-    draw.text((8, 5), 'Clay', fill='white')
+    draw.text((8, 5), reference, fill='white')
     draw.text((RESOLUTION + 8, 5), 'Block draft with region numbers', fill='white')
     if color is not None:
         panel.paste(color, (2 * RESOLUTION, 24))
@@ -92,38 +93,45 @@ def review_panel(clay, numbered, color):
     return panel
 
 
-def prepare_review(mesh, out, *, photo, clay, extent, front_yaw):
+def prepare_review(mesh, out, *, photo, clay=None, extent, front_yaw):
     if out.exists():
         raise ValueError('새 검토 폴더를 지정해 주세요.')
     vertices, faces, grid, original, _, regions = load_grid(mesh, extent, front_yaw)
-    paths = clay_images(clay)
-    alignment, aligned = clay_alignment(grid, vertices, faces, paths, front_yaw)
-    if not aligned:
-        raise ValueError('같은 GLB와 일치하는 Clay 이미지가 필요합니다.')
-    materials = draft_materials(mesh, grid)
-    color_regions = material_regions(original, materials)
-    views, visible, color_visible = review_views(aligned, original, regions, grid, materials, color_regions)
-    job = {'format': JOB_FORMAT, 'mesh_sha256': sha256(mesh.read_bytes()).hexdigest(),
-           'extent': extent, 'front_yaw': front_yaw % 360,
-           'regions': [region.description(number) for number, region in enumerate(regions, 1)],
-           'material_regions': [region.description(number) for number, region in enumerate(color_regions, 1)],
-           'material_reviewable': sorted(color_visible), 'texture_sampled': materials is not None,
-           'reviewable': sorted(visible), 'panels': [entry[0] for entry in views], **alignment}
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix='.surface-review-', dir=out.parent) as work:
-        stage = Path(work)
-        prepared = stage / 'prepared'
-        (prepared / 'clay').mkdir(parents=True)
-        (prepared / 'panels').mkdir()
+        prepared = Path(work) / 'prepared'
+        (prepared / 'panels').mkdir(parents=True)
+        clay_out = prepared / 'clay'
+        if clay is None:
+            paths = render_local_views(vertices, faces, clay_out)
+            view_source = 'local_glb'
+        else:
+            paths = clay_images(clay)
+            clay_out.mkdir()
+            for index, source in paths.items():
+                copyfile(source, clay_out / f'view-{index:02d}.jpg')
+            view_source = 'provided_clay'
+        alignment, aligned = clay_alignment(grid, vertices, faces, paths, front_yaw)
+        if not aligned:
+            raise ValueError('GLB와 미리보기 시점을 일치시키지 못했습니다.')
+        materials = draft_materials(mesh, grid)
+        color_regions = material_regions(original, materials)
+        views, visible, color_visible = review_views(aligned, original, regions, grid, materials, color_regions)
+        job = {'format': JOB_FORMAT, 'mesh_sha256': sha256(mesh.read_bytes()).hexdigest(),
+               'extent': extent, 'front_yaw': front_yaw % 360, 'view_source': view_source,
+               'regions': [region.description(number) for number, region in enumerate(regions, 1)],
+               'material_regions': [region.description(number) for number, region in enumerate(color_regions, 1)],
+               'material_reviewable': sorted(color_visible), 'texture_sampled': materials is not None,
+               'reviewable': sorted(visible), 'panels': [entry[0] for entry in views], **alignment}
         copyfile(mesh, prepared / 'model.glb')
         with Image.open(photo) as source:
             picture = ImageOps.exif_transpose(source).convert('RGB')
             picture.thumbnail((1280, 1280))
             picture.save(prepared / 'photo.jpg', quality=94)
-        for index, source in paths.items():
-            copyfile(source, prepared / 'clay' / f'view-{index:02d}.jpg')
+        reference = 'Local GLB preview' if view_source == 'local_glb' else 'Clay'
         for index, numbered, _, color, _ in views:
-            review_panel(paths[index], numbered, color).save(prepared / 'panels' / f'view-{index:02d}.jpg', quality=95)
+            panel = review_panel(paths[index], numbered, color, reference=reference)
+            panel.save(prepared / 'panels' / f'view-{index:02d}.jpg', quality=95)
         write_json(prepared / 'review.json', job)
         write_json(prepared / 'blocks-before.json', build_from_grid(original, materials).as_dict())
         prepared.rename(out)
@@ -136,7 +144,7 @@ def request_review(directory, job, walls=None):
         raise ValueError('gemini-auth로 무료 프로젝트의 API 키를 등록해 주세요. 검토 초안은 저장되어 있습니다.')
     prompt = (
         'Review this architectural block draft. The first image is the source photo. Each following image '
-        'shows a Clay rendering and the same view of the blocks. Bare numbers identify locally fitted surface regions. '
+        'shows a geometry preview and the same view of the blocks. Bare numbers identify locally fitted surface regions. '
         'Return only region IDs that should be flattened to the existing fitted plane. '
         'Keep uniform sloped roofs, and preserve intentional steps, roof edges, windows, terrace levels and balconies. '
         'Approve a footing region only for a gap beneath a wall on the same supported base. '
@@ -155,8 +163,8 @@ def request_review(directory, job, walls=None):
                  for path in paths)
     if walls is not None:
         parts.append({'text': (
-            'Window task: Find prominent windows visible in the FIRST image (source photo). Look for a triangular '
-            'window and the broadest horizontal window when present, including on different wings of the house. '
+            'Window task: Scan visible facades in the FIRST image (source photo). Include separate windows on '
+            'each floor and wing, including small windows with a recognizable frame. '
             'In the Clay wall reference panels below, outlined quadrilaterals W1, W2, etc. are actual wall surfaces. '
             'For a matching wall, return its integer number in wall. In the FIRST image, find the window and '
             'return the full outer outline (polygon), including the frame. Match the same window in a standalone '
@@ -196,7 +204,7 @@ def request_review(directory, job, walls=None):
         raise ValueError('Gemini에 연결할 수 없습니다. 검토 초안이 저장되어 있습니다.') from None
 
 
-def finish_review(directory, *, response_path=None, window_views=None, regularize_posts=False):
+def finish_review(directory, *, response_path=None, window_views=None, regularize_posts=False, floor_plan=None):
     job = json.loads((directory / 'review.json').read_text(encoding='utf-8'))
     if job.get('format') != JOB_FORMAT:
         raise ValueError('보정 검토 초안 형식이 올바르지 않습니다.')
@@ -212,6 +220,8 @@ def finish_review(directory, *, response_path=None, window_views=None, regulariz
     if sha256(mesh.read_bytes()).hexdigest() != job['mesh_sha256']:
         raise ValueError('검토 초안의 GLB가 변경되었습니다.')
     vertices, faces, grid, original, depths, regions = load_grid(mesh, job['extent'], job['front_yaw'])
+    if floor_plan is not None:
+        floor_plan.validate_grid(original.shape)
     if [region.description(number) for number, region in enumerate(regions, 1)] != job['regions']:
         raise ValueError('검토 영역이 변경되었습니다. 초안을 다시 만들어 주세요.')
     materials = draft_materials(mesh, grid)
@@ -231,6 +241,9 @@ def finish_review(directory, *, response_path=None, window_views=None, regulariz
     if len(replacements) != len(decisions.materials) or not replacements.keys() <= set(job['material_reviewable']):
         raise ValueError('Gemini가 중복되었거나 미리보기에서 확인할 수 없는 재질 영역을 선택했습니다.')
     final, report = apply_regions(original, depths, regions, chosen)
+    floor_report = {}
+    if floor_plan is not None:
+        final, floor_report['floor_correction'] = apply_floor_plan(final, original, depths, floor_plan)
     revised_materials = final_materials(materials, original, final, color_regions, replacements)
     windows = {}
     if walls is not None:
@@ -259,7 +272,8 @@ def finish_review(directory, *, response_path=None, window_views=None, regulariz
             window_preview(directory / 'photo.jpg', directory / 'clay', final, grid,
                            before_windows, revised_materials, windows['windows']).save(stage / 'windows-preview.jpg', quality=94)
         write_json(stage / 'mesh-review.json', {
-            **job, **windows, **post_report, 'format': REVIEW_FORMAT, 'photo': 'photo.jpg', 'size': grid.size.tolist(),
+            **job, **windows, **post_report, **floor_report, 'format': REVIEW_FORMAT, 'photo': 'photo.jpg',
+            'size': grid.size.tolist(),
             'before_count': len(original_build.blocks), 'after_count': len(final_build.blocks),
             'gemini': {'source': 'replay' if response_path else 'api', 'selected': sorted(chosen),
                        'replacements': replacements, **report},

@@ -90,23 +90,41 @@ def main():
     v.add_argument('--extent', type=int, default=48)
     v.add_argument('--front-yaw', type=float, default=0)
     v.add_argument('--straighten-posts', action='store_true', help='thin repeated near-vertical mesh posts')
-    prepare = sub.add_parser('prepare-mesh-review', help='save the block draft and Clay review panels')
+    v.add_argument('--floor-plan', type=Path, help='fill reviewed floor regions from a JSON file')
+    prepare = sub.add_parser('prepare-mesh-review', help='save references for block correction')
     prepare.add_argument('mesh', type=Path)
     prepare.add_argument('--photo', required=True, type=Path)
-    prepare.add_argument('--clay', required=True, type=Path)
+    prepare.add_argument('--clay', type=Path, help='use saved Clay views in place of local GLB previews')
     prepare.add_argument('--out', required=True, type=Path)
     prepare.add_argument('--extent', type=int, default=48)
     prepare.add_argument('--front-yaw', type=float, default=0)
+    prepare.add_argument('--orthographic', action='store_true', help='prepare six grid-aligned views for photo-first review')
     finish = sub.add_parser('finish-mesh-review', help='apply Gemini review and save a final block result')
     finish.add_argument('directory', type=Path)
-    finish.add_argument('--response', type=Path, help='replay a saved Gemini REST response offline')
+    finish.add_argument('--response', type=Path, help='replay a saved review response offline')
     finish.add_argument('--windows', action='store_true', help='also transfer visible windows from the source photo')
     finish.add_argument('--photo-layout', action='store_true', help='use photo-led materials and straight wall-grid windows')
     finish.add_argument('--photo-clay', action='store_true', help='match whole photo window outlines to visible Clay wall faces')
     finish.add_argument('--facade-review', action='store_true', help='review glazed windows and open space with both photo and Clay')
     finish.add_argument('--straighten-posts', action='store_true', help='thin repeated near-vertical mesh posts')
+    finish.add_argument('--floor-plan', type=Path, help='fill reviewed floor regions from a JSON file')
     finish.add_argument('--window-view', type=int, choices=range(8), action='append',
                         help='restrict window alignment to a given Clay view, repeatable')
+    align = sub.add_parser('align-mesh-photo', help='compare photo outlines against the six-direction wall map')
+    align.add_argument('directory', type=Path, help='orthographic review draft')
+    align.add_argument('--out', type=Path, required=True)
+    align.add_argument('--photo-evidence', type=Path, help='reuse outlines annotated in the original photograph')
+    project = sub.add_parser('project-mesh-windows', help='transfer photo windows to aligned voxel walls')
+    project.add_argument('directory', type=Path, help='orthographic review draft')
+    project.add_argument('--alignment', type=Path, required=True, help='wall-alignment.json from align-mesh-photo')
+    project.add_argument('--photo-features', type=Path, help='reuse original-photo window outlines offline')
+    project.add_argument('--out', type=Path, required=True)
+    foundation = sub.add_parser('level-mesh-foundation', help='level the photo-confirmed building footing')
+    foundation.add_argument('directory', type=Path, help='orthographic review draft')
+    foundation.add_argument('--alignment', type=Path, required=True, help='wall-alignment.json from align-mesh-photo')
+    foundation.add_argument('--block-result', type=Path, help='reuse a window placement result and its materials')
+    foundation.add_argument('--photo-features', type=Path, help='reuse additional photo outlines of steps or openings')
+    foundation.add_argument('--out', type=Path, required=True)
     m = sub.add_parser('generate-mesh', help='generate a 512-resolution GLB with TRELLIS.2 ZeroGPU')
     m.add_argument('photo', type=Path)
     m.add_argument('--out', type=Path, required=True)
@@ -129,29 +147,68 @@ def main():
                          scan_path=args.from_scan)
         elif args.command == 'voxelize':
             try:
+                from .floor import FloorPlan
                 from .mesh import write_review
+                floor_plan = (FloorPlan.model_validate_json(args.floor_plan.read_text(encoding='utf-8-sig'))
+                              if args.floor_plan else None)
                 write_review(args.mesh, args.out, photo=args.photo, clay=args.clay,
-                             extent=args.extent, front_yaw=args.front_yaw, regularize_posts=args.straighten_posts)
+                             extent=args.extent, front_yaw=args.front_yaw, regularize_posts=args.straighten_posts,
+                             floor_plan=floor_plan)
             except ImportError:
                 raise ValueError('GLB 변환 의존성을 설치해 주세요 (pip install -e ".[mesh]").') from None
         elif args.command == 'generate-mesh':
             from .trellis import generate_mesh
             generate_mesh(args.photo, args.out, args.token_config, resolution=args.resolution)
+        elif args.command == 'align-mesh-photo':
+            try:
+                from .wall_registration import align_mesh_photo
+                align_mesh_photo(args.directory, args.out, evidence_path=args.photo_evidence)
+            except ImportError:
+                raise ValueError('GLB 변환 의존성을 설치해 주세요 (pip install -e ".[mesh]").') from None
+        elif args.command == 'project-mesh-windows':
+            try:
+                from .window_projection import project_mesh_windows
+                project_mesh_windows(args.directory, args.alignment, args.out, evidence=args.photo_features)
+            except ImportError:
+                raise ValueError('GLB 변환 의존성을 설치해 주세요 (pip install -e ".[mesh]").') from None
+        elif args.command == 'level-mesh-foundation':
+            try:
+                from .photo_foundation import level_mesh_foundation
+                level_mesh_foundation(args.directory, args.alignment, args.out, block_result=args.block_result,
+                                      evidence=args.photo_features)
+            except ImportError:
+                raise ValueError('GLB 변환 의존성을 설치해 주세요 (pip install -e ".[mesh]").') from None
         elif args.command in ('prepare-mesh-review', 'finish-mesh-review'):
             try:
+                from .orthographic_review import JOB_FORMAT as ORTHOGRAPHIC_JOB, finish_orthographic, prepare_orthographic
                 from .surface_review import finish_review, prepare_review
                 if args.command == 'prepare-mesh-review':
-                    prepare_review(args.mesh, args.out, photo=args.photo, clay=args.clay,
-                                   extent=args.extent, front_yaw=args.front_yaw)
-                elif args.photo_layout or args.photo_clay or args.facade_review:
-                    from .photo_layout import finish_photo_layout
-                    finish_photo_layout(args.directory, response_path=args.response, views=args.window_view,
-                                        projected=args.photo_clay, facade=args.facade_review,
-                                        regularize_posts=args.straighten_posts)
+                    if args.orthographic:
+                        if args.clay is not None:
+                            raise ValueError('6방향 검토는 격자에서 정투영 자료를 생성합니다. --clay를 생략해 주세요.')
+                        prepare_orthographic(args.mesh, args.out, photo=args.photo,
+                                             extent=args.extent, front_yaw=args.front_yaw)
+                    else:
+                        prepare_review(args.mesh, args.out, photo=args.photo, clay=args.clay,
+                                       extent=args.extent, front_yaw=args.front_yaw)
+                elif json.loads((args.directory / 'review.json').read_text(encoding='utf-8')).get('format') == ORTHOGRAPHIC_JOB:
+                    if (args.windows or args.photo_layout or args.photo_clay or args.facade_review
+                            or args.straighten_posts or args.floor_plan or args.window_view):
+                        raise ValueError('6방향 검토 초안에서는 --response로 저장된 사진·벽 대응을 지정할 수 있습니다.')
+                    finish_orthographic(args.directory, response_path=args.response)
                 else:
-                    views = args.window_view or ([] if args.windows else None)
-                    finish_review(args.directory, response_path=args.response, window_views=views,
-                                  regularize_posts=args.straighten_posts)
+                    from .floor import FloorPlan
+                    floor_plan = (FloorPlan.model_validate_json(args.floor_plan.read_text(encoding='utf-8-sig'))
+                                  if args.floor_plan else None)
+                    if args.photo_layout or args.photo_clay or args.facade_review:
+                        from .photo_layout import finish_photo_layout
+                        finish_photo_layout(args.directory, response_path=args.response, views=args.window_view,
+                                            projected=args.photo_clay, facade=args.facade_review,
+                                            regularize_posts=args.straighten_posts, floor_plan=floor_plan)
+                    else:
+                        views = args.window_view or ([] if args.windows else None)
+                        finish_review(args.directory, response_path=args.response, window_views=views,
+                                      regularize_posts=args.straighten_posts, floor_plan=floor_plan)
             except ImportError:
                 raise ValueError('GLB 변환 의존성을 설치해 주세요 (pip install -e ".[mesh]").') from None
         elif args.command == 'trellis-auth':

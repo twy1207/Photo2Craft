@@ -264,8 +264,9 @@ def verify_facade_features(proposals, apertures, view_apertures, walls, grid, or
 
 def request_facade_review(directory, views, walls, apertures):
     prompt = (
-        'Compare the color source photo and the Clay renderings of the same building. Identify important exterior '
-        'glazed windows and genuinely open spaces (pass-throughs, open entrances and arches) using both images. '
+        'Start with the color photo. Scan each visible facade from top to bottom and return every distinct glazed '
+        'window with a recognizable frame, including small upper and side windows. Also identify genuinely open '
+        'spaces (pass-throughs, open entrances and arches). Use Clay to locate the features in the geometry. '
         'For each physical feature give its kind: window for known glazing, opening for a clear empty entrance or '
         'passage, or uncertain when glass, shadow, and a hole cannot be distinguished. Appearance in the photo '
         'indicates glass; Clay shows which wall the feature is on and whether there is depth. A dark patch or a '
@@ -284,8 +285,9 @@ def request_facade_review(directory, views, walls, apertures):
         'Use [x,y] with integer values 0 to 1000 normalized to the full unannotated image, with [0,0] at its top left. '
         'Return photo_outline_xy in the full color photo and clay_outline_xy independently in the plain Clay view. '
         'Wall IDs and opening marks on the annotated Clay panel are references only. Set view to that Clay number '
-        'and wall to the matching W number when available. When no Clay match is clear set clay_outline_xy and '
-        'view to null. A feature may have wall null and a valid Clay outline. Supply wall corner coordinates in '
+        'and wall to the matching W number when available. Keep a recognizable photo window in the list even when '
+        'its Clay match is unclear. In that case set clay_outline_xy and view to null. A feature may have wall '
+        'null and a valid Clay outline. Supply wall corner coordinates in '
         'the color photo in the order Wn.1 through Wn.4 when clear, otherwise null. Use only main wall, base, and '
         'roof finishes and wall overrides seen in the color photo. Palette: '
         + ', '.join(name for name in COLORS if name != 'glass') + '.'

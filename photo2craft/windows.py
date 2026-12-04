@@ -244,6 +244,25 @@ def window_mask_cells(pixels, face_ids, faces, wall, *, thin_glazing=False, soli
     return cells, glass
 
 
+def window_texture_cells(outline, face_ids, faces):
+    """Find the visible wall patch where an unresolved outline can keep its texture."""
+    pixels = raster_mask([outline * (RESOLUTION - 1)])
+    votes = np.bincount(face_ids[pixels], minlength=len(faces))
+    vertical = np.flatnonzero(np.isin(faces[:, 0], (0, 2)) & (votes > 0))
+    if not len(vertical):
+        return faces[:0, 2:]
+    directions = faces[vertical, :2]
+    plane_keys = np.column_stack((directions, faces[vertical, directions[:, 0] + 2]))
+    planes, inverse = np.unique(plane_keys, axis=0, return_inverse=True)
+    axis, side, level = planes[np.bincount(inverse, weights=votes[vertical]).argmax()]
+    wall = ((faces[:, 0] == axis) & (faces[:, 1] == side)
+            & (np.abs(faces[:, axis + 2] - level) <= 1))
+    if votes[wall].sum() < .7 * pixels.sum():
+        return faces[:0, 2:]
+    face_pixels = np.bincount(face_ids.ravel(), minlength=len(faces))
+    return faces[wall & (votes > 0) & (votes >= .5 * face_pixels), 2:]
+
+
 def recessed_wall_masks(wall, face_ids, faces, support, depth):
     """Project connected shallow recesses measured in the GLB onto the Clay image."""
     depth = (depth.T if wall.axis == 0 else depth) * (1 if wall.side else -1)

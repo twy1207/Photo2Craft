@@ -10,8 +10,9 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image
 
-from .clay import review_clay
+from .clay import RADIUS, render_local_views, review_clay
 from .compile import Build
+from .floor import apply_floor_plan
 from .posts import straighten_posts
 from .surfaces import exposed_levels, mesh_depths, protect_even_faces, regularize_surfaces
 from .trellis import verify_glb
@@ -140,23 +141,25 @@ def load_geometry(path):
     return mesh.vertices, mesh.faces
 
 
-def polish_blocks(original, positions, vertices, faces, grid, clay_paths, front_yaw):
+def polish_blocks(original, positions, vertices, faces, grid, clay_paths, front_yaw, *, floor_plan=None):
     depths = mesh_depths(positions, faces, original.shape)
     protected = protect_even_faces(original, depths) if clay_paths else None
     trimmed, clay = review_clay(original, grid, vertices, faces, clay_paths, front_yaw, protected=protected)
     final, stages = regularize_surfaces(trimmed, depths, contact=exposed_levels(original, 1, 0),
                                        excluded=original & ~trimmed)
+    surface = {"stages": stages, "added": int(np.count_nonzero(final & ~trimmed)),
+               "removed": int(np.count_nonzero(trimmed & ~final))}
+    floor_report = {}
+    if floor_plan is not None:
+        final, floor_report['floor_correction'] = apply_floor_plan(final, original, depths, floor_plan)
     return final, {
         **clay,
+        **floor_report,
         "correction": {
             "added": int(np.count_nonzero(final & ~original)),
             "removed": int(np.count_nonzero(original & ~final)),
         },
-        "surface": {
-            "stages": stages,
-            "added": int(np.count_nonzero(final & ~trimmed)),
-            "removed": int(np.count_nonzero(trimmed & ~final)),
-        },
+        "surface": surface,
     }
 
 
@@ -176,22 +179,25 @@ def clay_images(clay):
     return clay_paths
 
 
-def write_review(mesh: Path, out: Path, *, photo=None, clay=None, front_yaw=0, extent=48, regularize_posts=False):
+def write_review(mesh: Path, out: Path, *, photo=None, clay=None, front_yaw=0, extent=48, regularize_posts=False,
+                 floor_plan=None):
+    from .textures import final_materials, texture_materials
+
     if out.exists():
         raise ValueError("새 출력 폴더를 지정해 주세요.")
-    vertices, faces = load_geometry(mesh)
+    model = load_mesh(mesh, materials=True)
+    vertices, faces = model.vertices, model.faces
+    if clay is None:
+        radius = np.linalg.norm(vertices, axis=1).max()
+        if radius < .25 or radius >= RADIUS - .1:
+            centered = vertices - (vertices.min(axis=0) + vertices.max(axis=0)) / 2
+            radius = np.linalg.norm(centered, axis=1).max()
+            if radius > EPSILON:
+                vertices = centered * (.85 / radius)
     positions, grid = grid_coordinates(vertices, front_yaw, extent)
     original = voxelize(positions, faces, grid.size)
-    original_build = build_from_grid(original)
-    clay_paths = clay_images(clay)
-
-    polished, comparison = polish_blocks(original, positions, vertices, faces, grid, clay_paths, front_yaw)
-    if regularize_posts:
-        polished, comparison['posts'] = straighten_posts(polished, original, positions, faces)
-        comparison['correction'] = {'added': int((polished & ~original).sum()),
-                                    'removed': int((original & ~polished).sum())}
-    changed = any(comparison["correction"].values())
-    final_build = build_from_grid(polished) if changed else original_build
+    materials = texture_materials(model, positions, grid.size)
+    original_build = build_from_grid(original, materials)
     photo_name = None
     if photo is not None:
         with Image.open(photo) as image:
@@ -201,27 +207,43 @@ def write_review(mesh: Path, out: Path, *, photo=None, clay=None, front_yaw=0, e
             image.verify()
         photo_name = f"photo.{extension}"
 
-    report = {
-        "format": REVIEW_FORMAT,
-        "mesh_sha256": sha256(mesh.read_bytes()).hexdigest(),
-        "extent": extent,
-        "front_yaw": front_yaw % 360,
-        "size": grid.size.tolist(),
-        "photo": photo_name,
-        "before_count": len(original_build.blocks),
-        "after_count": len(final_build.blocks),
-        **comparison,
-    }
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".voxelize-", dir=out.parent) as work:
         stage = Path(work) / "review"
         stage.mkdir()
-        documents = {"blocks.json": final_build.as_dict(), "blocks-before.json": original_build.as_dict(),
-                     "mesh-review.json": report}
-        if clay_paths:
+        if clay is None:
+            clay_paths = render_local_views(vertices, faces, stage / "clay")
+        else:
+            clay_paths = clay_images(clay)
             (stage / "clay").mkdir()
             for index, source in clay_paths.items():
                 copyfile(source, stage / "clay" / f"view-{index:02d}.jpg")
+        polished, comparison = polish_blocks(original, positions, vertices, faces, grid, clay_paths, front_yaw,
+                                             floor_plan=floor_plan)
+        if regularize_posts:
+            polished, comparison['posts'] = straighten_posts(polished, original, positions, faces)
+            comparison['correction'] = {'added': int((polished & ~original).sum()),
+                                        'removed': int((original & ~polished).sum())}
+        if any(comparison["correction"].values()):
+            colors = final_materials(materials, original, polished, (), {})
+            final_build = build_from_grid(polished, colors)
+        else:
+            final_build = original_build
+        report = {
+            "format": REVIEW_FORMAT,
+            "mesh_sha256": sha256(mesh.read_bytes()).hexdigest(),
+            "extent": extent,
+            "front_yaw": front_yaw % 360,
+            "size": grid.size.tolist(),
+            "photo": photo_name,
+            "before_count": len(original_build.blocks),
+            "after_count": len(final_build.blocks),
+            "texture_sampled": materials is not None,
+            "view_source": "local_glb" if clay is None else "provided_clay",
+            **comparison,
+        }
+        documents = {"blocks.json": final_build.as_dict(), "blocks-before.json": original_build.as_dict(),
+                     "mesh-review.json": report}
         if photo_name:
             copyfile(photo, stage / photo_name)
         for name, data in documents.items():

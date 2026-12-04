@@ -19,6 +19,7 @@ from .clay import RESOLUTION, clay_yaw, overlap, project, raster_mask
 from .compile import COLORS
 from .feature_review import (FacadeReview, aperture_views, request_facade_review, separate_window_rows, through_apertures,
                              verify_facade_features)
+from .floor import apply_floor_plan
 from .gemini_auth import load_review_key
 from .mesh import REVIEW_FORMAT, build_from_grid
 from .model import Material, Model
@@ -32,7 +33,8 @@ from .textures import match_colors
 from .topology import keeps_connections
 from .windows import (Coordinate, Point, candidate_walls, connected_wall_faces, extend_to_recess,
                       project_outline, projected_mask_outline, recessed_wall_masks, valid_outline, visible_face_ids, wall_faces,
-                      wall_panel, wall_projection, window_cells, window_mask_cells, window_preview, within)
+                      wall_panel, wall_projection, window_cells, window_mask_cells, window_preview, window_texture_cells,
+                      within)
 
 
 WindowBounds = tuple[Coordinate, Coordinate, Coordinate, Coordinate]
@@ -246,7 +248,7 @@ def grouped_sills(windows, wall):
     return aligned
 
 
-def window_grid(window, wall, row=None):
+def window_grid(window, wall, row=None, *, allow_small=False):
     u0, u1, y0, y1 = wall.bounds
     left, bottom, right, top = window.bounds
     if row is not None:
@@ -256,7 +258,10 @@ def window_grid(window, wall, row=None):
     margins = np.rint(np.array([left, bottom, right, top]) * ((u1-u0)/1000, (y1-y0)/1000,
                                                             (u1-u0)/1000, (y1-y0)/1000)).astype(int)
     x0, v0, x1, v1 = margins + (u0, y0, u0, y0)
-    if x1 <= x0 or v1-v0 < 2 or (window.shape != 'rectangle' and x1-x0 < 3):
+    if allow_small:
+        x0, v0 = min(x0, u1 - 1), min(v0, y1 - 1)
+        x1, v1 = max(x1, x0 + 1), max(v1, v0 + 1)
+    elif x1 <= x0 or v1-v0 < 2 or (window.shape != 'rectangle' and x1-x0 < 3):
         raise ValueError('window_too_small')
     width, height = x1-x0, v1-v0
     mask = np.ones((width, height), dtype=bool)
@@ -290,7 +295,8 @@ def window_grid(window, wall, row=None):
     return cells, interior[mask]
 
 
-def apply_photo_layout(original, depths, regions, walls, roofs, layout, *, align_walls=True, protected_air=None):
+def apply_photo_layout(original, depths, regions, walls, roofs, layout, *, align_walls=True, protected_air=None,
+                       texture=None, floor_plan=None):
     wall_ids = [wall.wall for wall in layout.walls]
     roof_ids = [roof.roof for roof in layout.roofs]
     if (len(set(wall_ids)) != len(wall_ids) or not set(wall_ids) <= walls.keys()
@@ -300,6 +306,9 @@ def apply_photo_layout(original, depths, regions, walls, roofs, layout, *, align
     occupied, surface_report = apply_regions(original, depths, regions, certain, protected_air=protected_air)
     if align_walls:
         occupied = align_facades(occupied, [walls[number] for number in wall_ids], depths)
+    if floor_plan is not None:
+        occupied, surface_report['floor_correction'] = apply_floor_plan(occupied, original, depths, floor_plan,
+                                                                       protected_air=protected_air)
 
     colors = np.full(occupied.shape, layout.wall_material, dtype='<U19')
     base = max(1, round(occupied.shape[1] * .12))
@@ -330,6 +339,7 @@ def apply_photo_layout(original, depths, regions, walls, roofs, layout, *, align
     before_windows = colors.copy()
     claimed = np.zeros_like(occupied)
     applied, skipped, panels = [], [], []
+    texture_candidates = []
     proposals, wall_surfaces = [], {}
     for description in layout.walls:
         wall = walls[description.wall]
@@ -366,7 +376,14 @@ def apply_photo_layout(original, depths, regions, walls, roofs, layout, *, align
             if (shared & (glass | (colors[key] == 'glass'))).any():
                 raise ValueError('window_overlaps_another')
         except ValueError as exc:
-            skipped.append({**record, 'reason': str(exc)})
+            reason = str(exc)
+            skipped.append({**record, 'reason': reason})
+            if texture is not None and not panel and reason in {'window_too_small', 'window_leaves_wall'}:
+                points, _ = window_grid(window, wall, row, allow_small=True)
+                visible_levels = surface[tuple(points.T)]
+                on_wall = (visible_levels >= 0) & (np.abs(visible_levels - target) <= 1)
+                if on_wall.sum() >= .7 * len(points):
+                    texture_candidates.append((skipped[-1], wall_blocks(points[on_wall], wall, visible_levels[on_wall])))
             continue
         claimed[key] = True
         frame = window.frame_material or 'black_concrete'
@@ -376,17 +393,22 @@ def apply_photo_layout(original, depths, regions, walls, roofs, layout, *, align
                        'plane': target, 'frame_material': frame, 'glass_blocks': int(glass.sum()),
                        'recessed_glass_blocks': int((glass & (inward > 0)).sum()),
                        'frame_blocks': int((~glass & ~shared).sum())})
+    wall_materials = [layout.wall_material, *(wall.material for wall in layout.walls)]
+    for item, cells in texture_candidates:
+        count = retain_window_texture(colors, texture, original, claimed, cells, wall_materials)
+        if count:
+            item['preserved_texture_blocks'] = count
     return occupied, before_windows, colors, {'applied': applied, 'panels': panels, 'skipped': skipped}, surface_report
 
 
 def place_projected_window(window, landmarks, walls, visible, support, *, solid_glass=False):
     view, number = window.view, window.wall
     photo = valid_outline(window.photo_outline_xy)
-    if view not in visible or window.clay_outline_xy is None:
+    if view not in visible:
         raise ValueError('no_matching_clay_outline')
-    clay = valid_outline(window.clay_outline_xy)
+    clay = valid_outline(window.clay_outline_xy) if window.clay_outline_xy is not None else None
     face_ids, faces = visible[view]
-    clay_pixels = raster_mask([clay * (RESOLUTION - 1)])
+    clay_pixels = raster_mask([clay * (RESOLUTION - 1)]) if clay is not None else None
     if number in support and walls[number].view == view and number in landmarks:
         try:
             source = valid_outline(landmarks[number])
@@ -396,13 +418,18 @@ def place_projected_window(window, landmarks, walls, visible, support, *, solid_
             mapped = project_outline(photo, transform)
             if np.any((mapped < 0) | (mapped > 1)):
                 raise ValueError('projection_outside_view')
-            if overlap(clay_pixels, raster_mask([mapped * (RESOLUTION - 1)])) >= .5:
-                cells, glass = window_cells(mapped, face_ids, faces, support[number], thin_glazing=True,
-                                            solid_glass=solid_glass)
+            pixels = raster_mask([mapped * (RESOLUTION - 1)])
+            agrees = (overlap(clay_pixels, pixels) >= .5 if clay_pixels is not None
+                      else (pixels & support[number][face_ids]).sum() >= .9 * pixels.sum())
+            if agrees:
+                cells, glass = window_mask_cells(pixels, face_ids, faces, support[number], thin_glazing=True,
+                                                 solid_glass=solid_glass)
                 return number, mapped, cells, glass, 'photo_projection'
         except ValueError:
             pass
 
+    if clay is None:
+        raise ValueError('unverified_photo_projection')
     candidates = []
     for candidate, mask in support.items():
         if walls[candidate].view != view:
@@ -444,10 +471,11 @@ def disputed_placements(placements):
     trusted = set()
     for wall in affected_walls:
         group = [index for index, placement in enumerate(placements) if placement.wall == wall]
-        centers = []
-        for field in ('photo_outline_xy', 'clay_outline_xy'):
-            polygons = [getattr(placements[index].window, field) for index in group]
-            centers.append(np.array([(np.min(poly, axis=0) + np.max(poly, axis=0)) / 2000 for poly in polygons]))
+        photo = [np.asarray(placements[i].window.photo_outline_xy) / 1000 for i in group]
+        clay = [np.asarray(placements[i].window.clay_outline_xy) / 1000
+                if placements[i].window.clay_outline_xy is not None else placements[i].outline for i in group]
+        centers = [np.array([(outline.min(axis=0) + outline.max(axis=0)) / 2 for outline in outlines])
+                   for outlines in (photo, clay)]
         agreement = consistent_window_centers(*centers)
         trusted.update(index for index, agrees in zip(group, agreement) if agrees)
     unresolved = set()
@@ -459,7 +487,19 @@ def disputed_placements(placements):
     return unresolved
 
 
-def paint_projected_windows(occupied, grid, before, walls, layout, *, depths=None, solid_glass=False, rows=()):
+def retain_window_texture(result, texture, original, claimed, cells, wall_materials):
+    base = max(1, round(original.shape[1] * .12))
+    cells = cells[cells[:, 1] >= base]
+    key = tuple(np.unique(cells, axis=0).T)
+    existing, sampled = result[key], texture[key]
+    keep = (original[key] & ~claimed[key] & np.isin(existing, wall_materials)
+            & (existing != 'glass') & (sampled != existing) & (sampled != 'glass'))
+    result[tuple(axis[keep] for axis in key)] = sampled[keep]
+    return int(keep.sum())
+
+
+def paint_projected_windows(occupied, grid, before, walls, layout, *, depths=None, solid_glass=False, rows=(),
+                            original=None, texture=None):
     result = before.copy()
     landmarks = {wall.wall: wall.photo_corners_xy for wall in layout.walls if wall.photo_corners_xy is not None}
     views = {window.view for window in layout.features} & {wall.view for wall in walls.values()}
@@ -529,7 +569,18 @@ def paint_projected_windows(occupied, grid, before, walls, layout, *, depths=Non
         applied.append({**record, 'wall': placement.wall, 'method': placement.method, 'frame_material': frame,
                         'clay_polygon': np.rint(placement.outline * 1000).astype(int).tolist(),
                         'glass_blocks': int(glass.sum()), 'frame_blocks': int((~glass).sum())})
-    report = {'applied': applied, 'skipped': skipped}
+    report = {'applied': applied, 'skipped': skipped, 'wall_matches': len(placements)}
+    if texture is not None:
+        original = occupied if original is None else original
+        wall_materials = [layout.wall_material, *(wall.material for wall in layout.walls)]
+        for item in skipped:
+            if item['reason'] not in {'no_matching_visible_wall', 'ambiguous_visible_wall'}:
+                continue
+            outline = valid_outline(item['clay_polygon'])
+            cells = window_texture_cells(outline, *visible[item['view']])
+            count = retain_window_texture(result, texture, original, claimed, cells, wall_materials)
+            if count:
+                item['preserved_texture_blocks'] = count
     if row_reports:
         applied_ids = {item['name'] for item in applied}
         for row in row_reports:
@@ -604,8 +655,7 @@ def request_photo_layout(directory, original, grid, views, walls, roofs, texture
         'Use the full outer bounds for glazing only when the glazing is frameless. Use null if the inner bounds '
         'are unclear or the shape is triangular. Give frame_material as the visible frame finish from the block palette, '
         'or null if no frame is visible. '
-        'Return the entire upper triangular opening as one triangle and the entire tall glazing beneath it as one '
-        'rectangle when visible. The rectangle and triangle often have matching horizontal bounds. '
+        'Scan each visible facade for distinct frames, including small upper and side windows. '
         'Separate glazing only at visible structural divisions. Use opaque_panel for a permanent exterior solid section '
         'of a window assembly and give its finish as frame_material. Keep its bounds separate from the glazing. '
         'Use the same row integer only for side-by-side windows at the same sill and top in that wall grid. '
@@ -663,7 +713,8 @@ def read_photo_layout(response, walls):
     return layout.model_copy(update={'walls': list(by_wall.values())}), skipped
 
 
-def finish_photo_layout(directory, *, response_path=None, views=None, projected=False, facade=False, regularize_posts=False):
+def finish_photo_layout(directory, *, response_path=None, views=None, projected=False, facade=False,
+                        regularize_posts=False, floor_plan=None):
     job = json.loads((directory / 'review.json').read_text(encoding='utf-8'))
     if job.get('format') != JOB_FORMAT:
         raise ValueError('보정 검토 초안 형식이 올바르지 않습니다.')
@@ -678,6 +729,8 @@ def finish_photo_layout(directory, *, response_path=None, views=None, projected=
     if not views or not set(views) <= aligned:
         raise ValueError('GLB와 정렬된 Clay 시점을 지정해 주세요.')
     vertices, triangles, grid, original, depths, regions = load_grid(mesh, job['extent'], job['front_yaw'])
+    if floor_plan is not None:
+        floor_plan.validate_grid(original.shape)
     texture = draft_materials(mesh, grid)
     walls, roofs = measured_walls(original, grid, views), roof_sections(original)
     if facade:
@@ -737,13 +790,21 @@ def finish_photo_layout(directory, *, response_path=None, views=None, projected=
                               roofs=[roof for number, roof in {roof.roof: roof for roof in layout.roofs}.items()
                                      if 1 <= number <= len(roofs)], walls=list(wall_styles.values()))
         final, before_windows, _, _, report = apply_photo_layout(original, depths, regions, walls, roofs, palette,
-                                                                align_walls=False, protected_air=protected_air)
+                                                                align_walls=False, protected_air=protected_air,
+                                                                floor_plan=floor_plan)
         colors, windows = paint_projected_windows(final, grid, before_windows, walls, layout,
                                                   depths=depths if facade or detection is not None else None,
-                                                  solid_glass=facade, rows=joint.rows if facade else ())
+                                                  solid_glass=facade, rows=joint.rows if facade else (),
+                                                  original=original, texture=texture)
     else:
         layout, invalid = read_photo_layout(response, walls)
-        final, before_windows, colors, windows, report = apply_photo_layout(original, depths, regions, walls, roofs, layout)
+        final, before_windows, colors, windows, report = apply_photo_layout(original, depths, regions, walls, roofs,
+                                                                           layout, texture=texture, floor_plan=floor_plan)
+    floor_report = {'floor_correction': report.pop('floor_correction')} if floor_plan is not None else {}
+    if facade:
+        windows['photo_candidates'] = sum(feature.kind == 'window' for feature in joint.features)
+    elif projected:
+        windows['photo_candidates'] = len(layout.features)
     windows['views'] = views
     windows['skipped'][:0] = invalid
     preview = windows
@@ -776,7 +837,7 @@ def finish_photo_layout(directory, *, response_path=None, views=None, projected=
             numbered_source(photo, {window.id: window for window in layout.features}).save(stage / 'photo-windows.jpg',
                                                                                          quality=94)
         write_json(stage / 'mesh-review.json', {
-            **job, **post_report, 'format': REVIEW_FORMAT, 'photo': 'photo.jpg', 'size': grid.size.tolist(),
+            **job, **post_report, **floor_report, 'format': REVIEW_FORMAT, 'photo': 'photo.jpg', 'size': grid.size.tolist(),
             'before_count': len(before.blocks), 'after_count': len(after.blocks),
             'gemini': {'source': source, **report}, 'windows': windows,
             'photo_layout': layout.model_dump(mode='json'),

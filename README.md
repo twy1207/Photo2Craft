@@ -45,11 +45,58 @@ GLB 생성이 계정의 GPU 잔량 부족으로 거절되면 같은 전처리 �
 
 ## 사진을 기준으로 블록 보정
 
-GLB·Clay와 원본 사진이 함께 있으면 검토 초안을 만들 수 있다. 여기서는 이 입력이 동봉된 고딕 예제를 사용한다. `--out`에는 새 폴더를 지정한다.
+### 원본 사진과 6방향 정투영으로 창 위치 검토
+
+`--orthographic`으로 실험 경로를 사용할 수 있다. 사진에서 창을 먼저 표시하고, 같은 벽의 기준점으로 앞·뒤·좌·우 정투영에 윤곽을 옮긴다. 위·아래를 포함한 6방향은 같은 블록 격자에서 생성한다. 벽에서 확인된 블록에 유리를 넣고, 확인할 수 없는 창은 보류 이유와 함께 남긴다.
+
+```powershell
+.\.venv\Scripts\python.exe -m photo2craft.cli prepare-mesh-review examples\gothic-mesh\model.glb --photo examples\gothic-mesh\photo.jpg --orthographic --out outputs\gothic-ortho
+.\.venv\Scripts\python.exe -m photo2craft.cli finish-mesh-review outputs\gothic-ortho
+```
+
+실제 사진 인식과 외벽 대응에는 기존 Gemini 설정이 필요하다. 저장된 `orthographic-response.json`을 `--response`로 지정하면 같은 사진·GLB·격자·정투영 자료에서 다시 적용할 수 있다. `result/photo-features.jpg`에는 사진에 표시한 번호가, `result/orthographic`에는 방향별 참고·대응·블록 이미지가 들어간다. `mesh-review.json`은 적용과 보류를 구분하고 적용한 블록 좌표를 기록한다. 이 경로는 현재 창 위치와 재질을 검토하며 기단·지붕·기둥은 사진 특징 목록에 기록한다.
+
+초안의 `wall-map/`에는 GLB 깊이에서 분리한 외벽의 6방향 이미지가 있다. 여러 방향에서 보이는 같은 외벽에는 동일한 번호가 붙는다. `wall-map.json`에는 격자상의 외벽 범위, 위·아래에서 보이는 부분과 공유 모서리 후보가 기록된다. 평면 거리와 연결성을 함께 고려하는 [CGAL Shape Detection](https://doc.cgal.org/latest/Shape_detection/index.html)의 접근을 참고했다.
+
+완료한 검토의 `result/photo-walls.png`는 선택한 GLB 벽을 원본 사진에 겹친 진단 이미지다. 흰 점은 사진 기준점이고, `photo-walls.json`에는 벽 후보별 기준 영역 겹침과 선택·보류 이유가 있다. 사진 경계와 GLB 경계가 얼마나 일치하는지 확인할 수 있으며 기존 창 보정의 재현 결과는 별도로 볼 수 있다.
+
+`align-mesh-photo`는 사진 속 외곽과 벽 윤곽을 얻은 뒤, 번호를 붙인 GLB 외벽을 같은 카메라에서 투영해 대응을 비교하는 실험이다. 외곽, 벽 영역, 공유 모서리가 맞는지 평가하며 확인 근거가 한 벽에만 있거나 동률에 가까운 후보는 보류한다. [사진과 3D 구조선 정합 참고](https://www.cs.hunter.cuny.edu/~ioannis/CVIU_LiuStamos_2012.pdf)
+
+```powershell
+.\.venv\Scripts\python.exe -m photo2craft.cli align-mesh-photo outputs\gothic-ortho --out outputs\gothic-alignment
+```
+
+Gemini에는 사진만 보내 윤곽을 받는다. `--photo-evidence`에 결과의 `photo-evidence.json`을 지정하면 같은 사진의 윤곽을 로컬에서 재사용할 수 있다. `photo-alignment.png`의 옅은 노란 선은 사진 윤곽, 옅은 파란 선은 GLB 외곽이다. 물음표가 붙은 벽은 보류된 후보이며, 원인과 카메라 값은 `wall-alignment.json`에서 확인할 수 있다. 이 명령은 정합 결과를 미리 보는 단계다.
+
+한 사진 영역 안에서 긴 세로 경계가 감지되면 두 영역으로 나눠 다시 맞춰 본다. 이미지 양쪽의 밝기 차와 서로 다른 방향의 GLB 벽이 같은 모서리를 공유하는지 함께 확인한다. 채택한 분리선은 초록색으로 표시한다. `wall_splits`에는 분리 후보와 보류 이유가, `photo_walls_used`에는 정합에 사용한 최종 사진 윤곽이 기록된다. 사진을 나눌 근거가 있어도 GLB 방향이 비슷한 점수로 경쟁하면 벽 대응은 보류할 수 있다.
+
+분리한 두 벽과 겹치지 않는 사진 외벽이 있으면, 두 벽과 건물 외곽으로만 방향 후보를 먼저 구한다. 별도 외벽으로 각 방향의 투영을 비교하고, 여러 카메라 위치에서 일관되게 차이가 날 때 방향을 선택한다. `orientation_validation`에서 비교한 외벽과 후보별 겹침 정도를 확인할 수 있다.
+
+`project-mesh-windows`는 정합된 외벽마다 사진을 정면으로 펴고, 사진 외벽과 GLB 외벽의 경계가 더 잘 겹치는 경우에 위치를 보정한다. 창 윤곽은 벽의 블록 격자로 옮긴다. 사진에서 어느 벽에 있는지 모호하거나 격자에서 해당 벽이 충분히 이어지지 않는 창은 보류한다.
+
+```powershell
+.\.venv\Scripts\python.exe -m photo2craft.cli project-mesh-windows outputs\gothic-ortho --alignment outputs\gothic-alignment\wall-alignment.json --out outputs\gothic-windows
+```
+
+Gemini가 정면으로 편 사진에서 창문·문·개구부의 윤곽을 읽는다. 같은 벽에서 거의 맞닿고 위아래 높이가 일치하는 두 창 칸은 블록 격자에서도 겹치면 한 틀로 묶는다. `--photo-features`에 저장된 `photo-features.json` 또는 같은 검토 초안의 `orthographic-response.json`을 지정하면 오프라인으로 재현할 수 있다. 결과의 `rectified-walls/`에 정면 사진, `orthographic/`에 적용 전후 블록 이미지가 들어간다. `blocks.json`에는 창으로 선택한 블록의 유리 재질이 저장되고, `mesh-review.json`에는 각 창의 적용·보류 사유가 기록된다.
+
+### 사진과 아래쪽 정투영으로 기단 수평화
+
+`level-mesh-foundation`은 본체 아래에 반복되는 접촉 높이를 찾아 사진 속 외벽 하단과 비교한다. 기단 주변의 짧은 높이 차이를 채우거나 정리하고, 사진에서 건물 밖으로 확인되는 낮은 전경만 제거한다. 높은 밑면, 사진에서 확인한 계단·개구부, 상부 구조의 연결성을 확인한다.
+
+```powershell
+.\.venv\Scripts\python.exe -m photo2craft.cli level-mesh-foundation outputs\gothic-ortho --alignment outputs\gothic-alignment\wall-alignment.json --block-result outputs\gothic-windows --out outputs\gothic-foundation
+```
+
+`--block-result`는 같은 격자의 창 보정 결과를 재사용해 유리 재질을 이어서 적용한다. 별도로 저장한 계단·개구부 윤곽은 `--photo-features`로 넘길 수 있다. `foundation-before.png`와 `foundation-after.png`를 비교하면 채택된 영역의 접촉 높이를 볼 수 있다. `mesh-review.json`에 기단 높이, 채택된 열 수, 작업 범위 아래에 남은 부분을 기록한다.
+
+### 기존 Clay 검토와 저장 응답 재현
+
+TRELLIS.2 GLB와 원본 사진으로 검토 초안을 만든다. `--clay`를 생략하면 검토용 시점 8장을 로컬에서 렌더링한다. 같은 GLB의 저장된 Clay를 사용하려면 `--clay`에 그 폴더를 지정한다. `--out`에는 새 폴더를 지정한다.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[mesh]"
-.\.venv\Scripts\python.exe -m photo2craft.cli prepare-mesh-review examples\gothic-mesh\model.glb --photo examples\gothic-mesh\photo.jpg --clay examples\gothic-mesh\clay --out outputs\gothic-review
+.\.venv\Scripts\python.exe -m photo2craft.cli prepare-mesh-review examples\gothic-mesh\model.glb --photo examples\gothic-mesh\photo.jpg --out outputs\gothic-review
 ```
 
 검토 모델은 `gemini-3.5-flash-lite`다. Google AI Studio에서 결제가 설정되지 않은 프로젝트의 키를 준비해 `gemini-auth`로 등록한다. 키는 화면에 표시되지 않으며 Git에서 제외된 `.local/gemini-key.txt`에 저장된다. 제출용 ZIP에서 이 파일을 제외한다. `GEMINI_FREE_API_KEY` 환경 변수가 있으면 저장된 키보다 우선한다. [Gemini 요금표](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite) · [Gemini 결제 설정](https://aistudio.google.com/docs/billing)
@@ -62,11 +109,11 @@ GLB·Clay와 원본 사진이 함께 있으면 검토 초안을 만들 수 있�
 
 Gemini가 원본 사진에서 부위별 재질과 창문 위치를 정하면 로컬 코드가 GLB에서 찾은 벽 격자에 사각창과 삼각창을 그린다. Clay와 텍스처는 비교에 사용한다. 사진과 가까운 Clay 시점을 알고 있으면 `--window-view 4`처럼 번호를 지정할 수 있다.
 
-`result`에는 보정 전후 블록 JSON과 `gemini-response.json`이 저장된다. `mesh-review.json`에서 적용·보류된 창을 확인하고 `windows-preview.jpg`에서 창 배치를 비교할 수 있다. 접속 실패나 무료 한도로 완료되지 않았으면 같은 초안에서 검토 명령을 다시 실행한다. 키 없이 재현하려면 별도 폴더에 같은 설정으로 초안을 준비한다. 기존 `--photo-layout`과 시점 옵션을 사용하고 `--response`로 저장된 응답 파일을 넘긴다.
+`result`에는 보정 전후 블록 JSON과 `gemini-response.json`이 저장된다. `mesh-review.json`에서 적용·보류된 창을 확인하고 `windows-preview.jpg`에서 창 배치를 비교할 수 있다. 배치를 보류해도 기존 벽면이 확인된 칸에는 GLB 재질을 남긴다. 보류 항목의 `preserved_texture_blocks`는 원래 재질을 남긴 칸 수다. 접속 실패나 무료 한도로 완료되지 않았으면 같은 초안에서 검토 명령을 다시 실행한다. 키 없이 재현하려면 별도 폴더에 같은 설정으로 초안을 준비한다. 기존 `--photo-layout`과 시점 옵션을 사용하고 `--response`로 저장된 응답 파일을 넘긴다.
 
 이전 면 보정이나 창문 윤곽 투영과 비교하려면 각 모드마다 `prepare-mesh-review --out`으로 별도 초안을 만든다. 면 보정은 해당 폴더에 `finish-mesh-review`를 실행하고, 창문 투영은 `--windows`를 붙여 실행한다. 각 초안에는 `result`를 한 번만 생성할 수 있다.
 
-원본과 Clay의 창 전체 윤곽을 비교하는 실험은 별도 초안에 `finish-mesh-review --photo-clay --window-view 2`로 실행한다. `2`는 고딕 예제의 시점이며 모델마다 사진과 가까운 Clay 번호를 지정한다. 첫 Gemini 요청에서 사진의 창과 색을 찾고, 두 번째 요청에서 같은 번호의 창을 Clay에 대응시킨다. `result/photo-windows.jpg`에서 사진 인식 결과를, `mesh-review.json`에서 대응과 적용 수를 확인한다. Clay 검토가 끊기면 같은 명령으로 저장된 사진 응답부터 이어간다. 키 없이 재현하려면 이 모드로 받은 `photo-clay-response.json`과 같은 사진·GLB·Clay를 사용하고, 별도 초안에서 `--response`와 같은 시점 옵션을 지정한다.
+사진에서 찾은 창을 벽에 투영하려면 별도 초안에 `finish-mesh-review --photo-clay --window-view 2`를 실행한다. `2`는 고딕 예제의 시점이며 모델마다 사진과 가까운 Clay 번호를 지정한다. 첫 Gemini 요청에서 사진의 창과 색을 찾는다. 다음 요청에서 벽과 대응하는 네 점을 받으면 로컬에서 사진의 창 윤곽을 투영한다. 벽 기준점이 불확실한 경우에는 Clay에서 확인한 윤곽을 사용할 수 있다. `result/photo-windows.jpg`에서 사진 인식 결과를, `mesh-review.json`에서 사진 후보·벽 대응·적용 수를 확인한다. Clay 검토가 끊기면 같은 명령으로 저장된 사진 응답부터 이어간다. 키 없이 재현하려면 이 모드로 받은 `photo-clay-response.json`과 같은 사진·GLB·Clay를 사용하고, 별도 초안에서 `--response`와 같은 시점 옵션을 지정한다.
 
 같은 Clay 창에 제안이 겹치면 주변 창 배열과 맞는 대응을 선택한다. 배열로도 결정할 수 없으면 둘 다 보류한다. 제안 윤곽이 창의 일부만 덮고 GLB에서 이어지는 홈 한 곳을 확인할 수 있으면 그 홈의 범위로 넓힌다.
 
@@ -82,9 +129,9 @@ Gemini가 원본 사진에서 부위별 재질과 창문 위치를 정하면 로
 .\.venv\Scripts\python.exe -m photo2craft.cli serve --mesh-result outputs\gothic-mesh
 ```
 
-다른 GLB로 실행하려면 입력과 출력 경로를 바꾼다. 출력 경로는 새 폴더로 지정한다. `--photo`와 `--clay`는 선택 사항이다. `generate-mesh`로 받은 GLB는 `--clay`를 생략해 변환한다. Clay가 있으면 같은 GLB의 Clay 폴더를 지정한다. 기본 최장변은 48블록이며 `--extent`로 16~64블록을 설정할 수 있다. `--front-yaw`는 모델을 수평으로 회전하는 각도다.
+다른 GLB로 실행하려면 입력과 출력 경로를 바꾼다. 출력 경로는 새 폴더로 지정한다. `--photo`는 비교할 원본 사진을 추가한다. `--clay`를 생략하면 GLB에서 8개 시점의 미리보기를 만든다. 같은 GLB의 Clay가 있으면 해당 폴더를 지정할 수 있다. 기본 최장변은 48블록이며 `--extent`로 16~64블록을 설정할 수 있다. `--front-yaw`는 모델을 수평으로 회전하는 각도다.
 
-메시 표면을 흰색 콘크리트 블록으로 변환하고 자동 보정을 적용한다. Clay로 외곽 잡음을 정리할 때 GLB에서 이어진 지붕과 벽의 같은 높이의 줄을 보호한다. 이후에는 GLB의 깊이·경사와 블록 연결성을 기준으로 표면을 정리하고, 지면 높이가 확인된 벽 아래 틈을 메운다. `blocks.json`은 최종 결과이며 `blocks-before.json`은 보정 전 변환본이다. [로컬 뷰어](http://127.0.0.1:8000)에서 **보정 전**과 **보정 후**를 같은 Clay 시점으로 비교할 수 있다. 변환과 비교는 API 키 없이 로컬에서 실행한다.
+메시의 텍스처를 Minecraft 블록 재질로 매칭하고 자동 보정을 적용한다. 사용할 텍스처가 없으면 흰색 콘크리트를 쓴다. 외곽 잡음을 정리할 때 이어진 지붕과 벽을 보호하고, GLB의 깊이·경사와 블록 연결성을 기준으로 표면과 벽 아래 틈을 정리한다. `blocks.json`은 최종 결과이며 `blocks-before.json`은 보정 전 변환본이다. [로컬 뷰어](http://127.0.0.1:8000)에서 **보정 전**과 **보정 후**를 같은 시점으로 비교할 수 있다. 변환과 비교는 API 키 없이 로컬에서 실행한다.
 
 `voxelize` 또는 `finish-mesh-review`에 `--straighten-posts`를 추가하면 반복되는 얇은 기둥을 다듬는다. GLB에서 폭 1블록 이하이고 중심 이동이 반 블록 이하인 기둥이 같은 줄에 세 개 이상 있으며 각각 위아래에 연결될 때, 중심을 통과하는 기존 블록 한 열을 남긴다. 넓은 받침과 연결부, 유리창을 보호한다. `mesh-review.json`의 `posts`에서 적용 위치와 제거 수를 확인할 수 있다. 저장된 검토 응답과 함께 실행하면 이 과정도 키 없이 재현된다.
 

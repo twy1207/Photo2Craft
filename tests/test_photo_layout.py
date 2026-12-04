@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -34,6 +35,32 @@ def test_photo_layout_uses_one_wall_material_and_aligns_window_rows():
     assert len({(part['grid_bounds'][1], part['grid_bounds'][3]) for part in shapes}) == 1
     assert all(part['plane'] == 5 for part in shapes)
     assert details['panels'][0]['glass_blocks'] == 0
+
+
+def test_small_wall_grid_window_keeps_texture_without_adding_glass():
+    np = pytest.importorskip('numpy')
+    from photo2craft.photo_layout import PhotoLayout, apply_photo_layout
+    from photo2craft.windows import Wall
+
+    occupied = np.zeros((10, 10, 10), dtype=bool)
+    occupied[1:9, 1:9, 5] = True
+    texture = np.full(occupied.shape, 'stone_bricks', dtype='<U19')
+    walls = {1: Wall(0, 2, 0, 5, np.zeros((4, 2)), (1, 9, 1, 9))}
+    layout = PhotoLayout(wall_material='white_concrete', base_material='gray_concrete',
+                         roof_material='deepslate_tiles', roofs=[], walls=[{
+                             'wall': 1, 'material': 'white_concrete', 'windows': [
+                                 {'name': 'Small window', 'shape': 'rectangle', 'bounds': [300, 400, 351, 450]},
+                             ],
+                         }])
+    final, before, colors, report, _ = apply_photo_layout(occupied, {}, [], walls, [], layout,
+                                                         align_walls=False, texture=texture)
+
+    np.testing.assert_array_equal(final, occupied)
+    assert not report['applied']
+    assert report['skipped'][0]['reason'] == 'window_too_small'
+    assert report['skipped'][0]['preserved_texture_blocks'] == 1
+    assert np.count_nonzero(before != colors) == 1
+    assert 'glass' not in colors[occupied]
 
 
 def test_triangular_opening_has_one_monotonic_slope_on_a_mirrored_wall():
@@ -159,12 +186,15 @@ def test_staged_window_review_reuses_photo_after_a_clay_failure(tmp_path, monkey
     clay_shape = [[300, 550], [480, 550], [480, 700], [300, 700]]
     source = reply({'wall_material': 'bricks', 'base_material': 'stone_bricks', 'roof_material': 'deepslate_tiles',
                     'windows': [{'photo_outline_xy': photo_shape, 'trim_color': '#dac796'},
+                                {'photo_outline_xy': photo_shape, 'trim_color': None},
                                 {'photo_outline_xy': photo_shape, 'trim_color': None}]})
     fake_match = {'wall': None, 'view': 4, 'clay_outline_xy': clay_shape}
-    matches = reply({'walls': [], 'windows': [
+    matches = reply({'walls': [{'wall': 1, 'photo_corners_xy': photo_shape}], 'windows': [
+        {'id': 'F1', 'wall': 1, 'view': 4, 'clay_outline_xy': None},
         {'id': 'F2', **fake_match},
         {'id': 'unknown', **fake_match},
     ]})
+    walls = {1: SimpleNamespace(view=4)}
     calls = []
 
     def request_source(path):
@@ -172,7 +202,7 @@ def test_staged_window_review_reuses_photo_after_a_clay_failure(tmp_path, monkey
         return source
 
     def request_clay(directory, views, walls, windows):
-        assert list(windows) == ['F1', 'F2']
+        assert list(windows) == ['F1', 'F2', 'F3']
         calls.append('clay')
         if calls.count('clay') == 1:
             raise ValueError('connection failed')
@@ -181,19 +211,21 @@ def test_staged_window_review_reuses_photo_after_a_clay_failure(tmp_path, monkey
     monkeypatch.setattr(photo_review, 'request_source', request_source)
     monkeypatch.setattr(photo_review, 'request_clay', request_clay)
     with pytest.raises(ValueError, match='connection failed'):
-        photo_review.request_projected_review(tmp_path, [4], {}, 'mesh hash')
+        photo_review.request_projected_review(tmp_path, [4], walls, 'mesh hash')
 
-    bundle = photo_review.request_projected_review(tmp_path, [4], {}, 'mesh hash')
+    bundle = photo_review.request_projected_review(tmp_path, [4], walls, 'mesh hash')
     inputs = photo_review.review_inputs(tmp_path, [4], 'mesh hash')
     skipped = []
-    merged, counts = photo_review.merge_projected_review(bundle, inputs, {}, skipped)
+    merged, counts = photo_review.merge_projected_review(bundle, inputs, walls, skipped)
     windows = ProjectedPhotoLayout.model_validate(merged).model_dump(mode='json')['features']
 
     assert calls == ['photo', 'clay', 'clay']
-    assert counts == {'photo_windows': 2, 'clay_matches': 1}
-    assert [window['photo_outline_xy'] for window in windows] == [photo_shape, photo_shape]
-    assert [window['trim_color'] for window in windows] == ['#dac796', None]
-    assert [window['clay_outline_xy'] for window in windows] == [None, clay_shape]
+    assert counts == {'photo_windows': 3, 'clay_matches': 1, 'landmark_matches': 1}
+    assert [window['photo_outline_xy'] for window in windows] == [photo_shape] * 3
+    assert [window['trim_color'] for window in windows] == ['#dac796', None, None]
+    assert [window['clay_outline_xy'] for window in windows] == [None, clay_shape, None]
+    assert [window['wall'] for window in windows] == [1, None, None]
+    assert [window['view'] for window in windows] == [4, 4, None]
     assert skipped == [{'name': 'unknown', 'stage': 'clay', 'reason': 'unknown_or_duplicate_window'}]
     with pytest.raises(ValueError, match='GLB'):
         photo_review.merge_projected_review(bundle, {**inputs, 'mesh_sha256': 'different mesh'}, {}, [])

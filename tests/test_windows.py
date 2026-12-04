@@ -65,6 +65,7 @@ def test_photo_clay_keeps_thin_glazing_and_reaches_the_connected_gable():
             feature('Disconnected', [(4, 19, 15), (6, 19, 15), (6, 17, 15), (4, 17, 15)]),
         ],
     )
+    layout.features[1].clay_outline_xy = None
     colors, report = paint_projected_windows(occupied, grid, before, {1: wall}, layout)
 
     assert [window['name'] for window in report['applied']] == ['Gable', 'Narrow']
@@ -78,6 +79,55 @@ def test_photo_clay_keeps_thin_glazing_and_reaches_the_connected_gable():
     solid, simple = paint_projected_windows(occupied, grid, before, {1: wall}, layout, solid_glass=True)
     assert {entry['frame_blocks'] for entry in simple['applied']} == {0}
     assert set(solid[occupied]) == {'white_concrete', 'glass'}
+
+
+def test_unmatched_projected_window_keeps_texture_on_existing_wall_cells():
+    np = pytest.importorskip('numpy')
+    from photo2craft.clay import RESOLUTION, clay_yaw, project
+    from photo2craft.mesh import BlockGrid
+    from photo2craft.photo_layout import ProjectedPhotoLayout, paint_projected_windows
+    from photo2craft.windows import Wall
+
+    shape = (20, 20, 20)
+    grid = BlockGrid(np.diag([1, 1, -1]), np.full(3, -.5), 20, np.array(shape))
+    occupied = np.zeros(shape, dtype=bool)
+    occupied[2:18, 2:16, 14] = True
+    original = occupied.copy()
+    original[12, 7, 14] = False
+    before = np.full(shape, 'white_concrete', dtype='<U19')
+    before[12, 8, 14] = 'deepslate_tiles'
+    texture = np.full(shape, 'stone_bricks', dtype='<U19')
+
+    def screen(points):
+        return project(grid.world_points(np.asarray(points)), clay_yaw(0)) / (RESOLUTION - 1)
+
+    def feature(name, left, right, bottom, top):
+        outline = screen([(right, top, 15), (left, top, 15), (left, bottom, 15), (right, bottom, 15)])
+        polygon = np.rint(outline * 1000).astype(int).tolist()
+        return {'id': name, 'wall': 1, 'view': 0, 'photo_outline_xy': polygon,
+                'clay_outline_xy': polygon, 'trim_color': None}
+
+    corners = screen([(8, 14, 15), (2, 14, 15), (2, 3, 15), (8, 3, 15)])
+    wall = Wall(0, 2, 1, 14, corners, (2, 8, 3, 14))
+    layout = ProjectedPhotoLayout(wall_material='white_concrete', base_material='gray_concrete',
+                                  roof_material='deepslate_tiles', roofs=[], walls=[], features=[
+        feature('Confirmed', 3, 7, 5, 9),
+        feature('Small wall patch', 11, 15, 6, 10),
+        feature('Mostly outside', 8, 12, 15, 20),
+    ])
+    colors, report = paint_projected_windows(occupied, grid, before, {1: wall}, layout,
+                                             solid_glass=True, original=original, texture=texture)
+
+    assert report['wall_matches'] == 1
+    assert [item['name'] for item in report['applied']] == ['Confirmed']
+    skipped = {item['name']: item for item in report['skipped']}
+    assert skipped['Small wall patch']['preserved_texture_blocks'] > 0
+    assert 'preserved_texture_blocks' not in skipped['Mostly outside']
+    assert colors[5, 7, 14] == 'glass'
+    assert colors[13, 7, 14] == 'stone_bricks'
+    assert colors[12, 7, 14] == 'white_concrete'
+    assert colors[12, 8, 14] == 'deepslate_tiles'
+    np.testing.assert_array_equal(colors[~occupied], before[~occupied])
 
 
 def test_disputed_clay_opening_prefers_agreement_and_is_order_independent():

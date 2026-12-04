@@ -51,6 +51,34 @@ def clay_mask(path):
     return np.asarray(marked)[1:-1, 1:-1] != 128
 
 
+def render_local_views(vertices, faces, directory):
+    """Render shaded GLB references using the same cameras as the block viewer."""
+    if np.linalg.norm(vertices, axis=1).max() >= RADIUS - .1:
+        raise ValueError('로컬 미리보기에는 TRELLIS.2 카메라에 맞는 GLB가 필요합니다.')
+    triangles = vertices[faces]
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    centers = triangles.mean(axis=1)
+    directory.mkdir()
+    paths = {}
+    for index in range(8):
+        yaw = clay_yaw(index)
+        camera, right, up = camera_axes(yaw)
+        light = camera * .62 + up * .64 - right * .23
+        light /= np.linalg.norm(light)
+        brightness = (102 + 143 * np.maximum(normals @ light, 0)).astype(int)
+        order = np.argsort(centers @ camera, kind='stable')
+        polygons = np.rint(2 * project(vertices, yaw)).astype(int)[faces[order]]
+        image = Image.new('L', (2 * RESOLUTION, 2 * RESOLUTION))
+        draw = ImageDraw.Draw(image)
+        for points, shade in zip(polygons.tolist(), brightness[order].tolist()):
+            draw.polygon([tuple(point) for point in points], fill=shade)
+        path = directory / f'view-{index:02d}.jpg'
+        image.save(path, quality=94)
+        paths[index] = path
+    return paths
+
+
 def surface_quads(occupied):
     return np.concatenate([quads for _, _, _, quads in exposed_quads(occupied)])
 

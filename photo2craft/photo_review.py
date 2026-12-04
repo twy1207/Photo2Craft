@@ -117,8 +117,9 @@ def request_review_stage(parts, schema, stage, *, max_output_tokens=4096):
 
 def request_source(photo):
     prompt = (
-        'Inspect this single exterior building photo. Count the windows in each visible row on each facade, '
-        'then give one polygon around the entire visible outer frame of every separate architectural window. '
+        'Inspect this exterior photo. Scan every visible facade from top to bottom and left to right. '
+        'Return every visible window with a recognizable outer frame, including small upper and side windows. '
+        'Give one polygon for each distinct frame. Two frames separated by masonry are separate windows. '
         'Include all panes inside one outer frame from left jamb to right jamb and from sill to lintel or arch tip. '
         'Trace the curve or peak of arched windows and the diagonal edge of triangular windows. Use a polygon in '
         'perimeter order, and keep the full width. Do not count mullions, reflections, curtains or furniture as '
@@ -136,16 +137,16 @@ def request_source(photo):
 
 def request_clay(directory, views, walls, windows):
     prompt = (
-        'The first image is the source photo with numbered window outlines. Match those existing F labels to '
-        'the same physical windows on the supplied plain Clay renderings. Preserve their facade, row, and '
-        'left-to-right ordering. The window locations in the photo are fixed. Return one entry for each F label. '
-        'Use an outline along the entire corresponding Clay opening, including the peak or diagonal when visible, '
-        'not just one pane. Trace the plain Clay image, including the part above a wall quadrilateral when it is '
-        'on the same wall. Use clay_outline_xy as 3 to 16 [x,y] points, integers from 0 to 1000 normalized to the '
-        'whole chosen plain Clay image with origin at top left. If no corresponding outline is visible, use null '
-        'for clay_outline_xy and view. The annotated Clay images are for W wall IDs and four landmark labels only. '
-        'Return a wall ID when known, or null. For matched walls, give photo_corners_xy for the four corresponding '
-        'points on the first full source photo, in order Wn.1 to Wn.4, or null if any correspondence is uncertain. '
+        'The first image has the fixed F window labels. Keep every label and preserve facade, row, and '
+        'left-to-right order. Match the walls first. Return each known W ID and its view for the corresponding F '
+        'label. Give photo_corners_xy for the same four physical wall points in the full first image, in order '
+        'Wn.1 through Wn.4. If a landmark is uncertain, set photo_corners_xy to null. '
+        'When four corresponding points are clear, local projection can transfer each photo outline. Set '
+        'clay_outline_xy to null if the window cannot be traced independently. If the wall landmarks are unclear '
+        'but the window is identifiable in plain Clay, give the entire outer Clay outline as a fallback, 3 to 16 '
+        'points. Use [x,y] in 0..1000 from the top left of the full indicated image for all coordinates. '
+        'Use the annotated views only to identify wall IDs and landmarks. If no wall or Clay outline can be '
+        'matched, keep the F label and set wall, view and clay_outline_xy to null. '
         'Window IDs to match are ' + ', '.join(windows) + '.'
     )
     parts = [{'text': prompt}, image_part(numbered_source(directory / 'photo.jpg', windows))]
@@ -250,12 +251,19 @@ def merge_projected_review(bundle, inputs, walls, skipped):
     original = source_windows(source)
     clay = (read_plan(bundle['clay_response'], ClayReview, context=skipped)
             if bundle['clay_response'] is not None else ClayReview(walls=[], windows=[]))
+    landmarks = {wall.wall: wall.model_dump() | {'material': source.wall_material}
+                 for wall in clay.walls if wall.wall in walls}
     matches = {}
     for window in clay.windows:
         if window.id not in original or window.id in matches:
             skipped.append({'name': window.id, 'stage': 'clay', 'reason': 'unknown_or_duplicate_window'})
             continue
-        if window.view not in inputs['views'] or window.clay_outline_xy is None:
+        if window.view not in inputs['views']:
+            continue
+        if window.clay_outline_xy is None and not (
+            window.wall in landmarks and walls[window.wall].view == window.view
+            and landmarks[window.wall]['photo_corners_xy'] is not None
+        ):
             continue
         matches[window.id] = window
     features = []
@@ -266,8 +274,8 @@ def merge_projected_review(bundle, inputs, walls, skipped):
         if clay_fields['wall'] not in walls or walls[clay_fields['wall']].view != clay_fields['view']:
             clay_fields['wall'] = None
         features.append({'id': label, **window.model_dump(), **clay_fields})
-    landmarks = {wall.wall: wall.model_dump() | {'material': source.wall_material}
-                 for wall in clay.walls if wall.wall in walls}
     layout = source.model_dump(exclude={'windows'}) | {
         'features': features, 'walls': list(landmarks.values()), 'roofs': []}
-    return layout, {'photo_windows': len(original), 'clay_matches': len(matches)}
+    return layout, {'photo_windows': len(original),
+                    'clay_matches': sum(window.clay_outline_xy is not None for window in matches.values()),
+                    'landmark_matches': sum(window.clay_outline_xy is None for window in matches.values())}

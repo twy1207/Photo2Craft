@@ -151,7 +151,8 @@ class ExampleCatalog:
                 notes = ['원본 사진을 기준으로 부위별 재질과 직선 창틀을 배치했습니다.']
             if version == 'after' and (facade := report.get('facade_review')):
                 count = len(report.get('windows', {}).get('applied', []))
-                notes = [f'사진과 Clay를 검토해 유리창 {count}곳을 배치했습니다.']
+                reference = '로컬 GLB 미리보기' if report.get('view_source') == 'local_glb' else 'Clay'
+                notes = [f'사진과 {reference}를 검토해 유리창 {count}곳을 배치했습니다.']
                 passages = len(facade['measured_through_openings'])
                 entrances = sum(item['method'] == 'open_entrance' for item in facade['confirmed_openings'])
                 held = len(facade['unresolved']) + len(report.get('windows', {}).get('skipped', []))
@@ -164,6 +165,8 @@ class ExampleCatalog:
             correction = report.get('correction')
             if version == 'after' and correction and any(correction.values()):
                 notes.append(f"자동 보정에서 블록 {correction['added']}개를 추가하고 {correction['removed']}개를 제거했습니다.")
+            if version == 'after' and (floor := report.get('floor_correction')):
+                notes.append(f"지정한 바닥 구역에 블록 {floor['added']}개를 채웠습니다.")
             if filename == 'blocks-foundation.json':
                 notes.append('벽 아래에 남은 바닥 틈을 메운 실험 결과입니다.')
             entries[key] = {

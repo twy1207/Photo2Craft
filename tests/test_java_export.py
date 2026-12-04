@@ -7,6 +7,7 @@ from zipfile import ZipFile
 import pytest
 
 from photo2craft.java_export import datapack_zip, structure_nbt
+from photo2craft.server import edited_scene
 
 
 def test_java_export_is_sparse_and_targets_installed_format():
@@ -30,3 +31,26 @@ def test_java_export_is_sparse_and_targets_installed_format():
         assert metadata['min_format'] == metadata['max_format'] == [121, 0]
     with pytest.raises(ValueError):
         structure_nbt({**scene, 'blocks': [scene['blocks'][0]] * 2})
+
+
+def test_viewer_material_edits_and_removals_keep_original_palette_indices():
+    scene = {'format': 'photo2craft-blocks-v1', 'palette': ['minecraft:oak_planks'],
+             'blocks': [[0, 0, 0, 0, 'mesh'], [1, 0, 0, 0, 'mesh'], [2, 0, 0, 0, 'mesh']]}
+    result = edited_scene(scene, [0], [[2, 'minecraft:glass']])
+    assert scene['palette'] == ['minecraft:oak_planks']
+    assert result['palette'] == ['minecraft:oak_planks', 'minecraft:glass']
+    assert result['blocks'] == [[1, 0, 0, 0, 'mesh'], [2, 0, 0, 1, 'mesh']]
+    assert b'minecraft:glass' in gzip.decompress(structure_nbt(result))
+    with pytest.raises(ValueError):
+        edited_scene(scene, [], [[0, 'minecraft:unknown']])
+
+
+def test_foundation_export_adds_supported_coordinates_and_can_rebase_y():
+    scene = {'format': 'photo2craft-blocks-v1', 'palette': ['minecraft:stone_bricks'],
+             'blocks': [[0, 4, 0, 0, 'mesh'], [0, 5, 0, 0, 'mesh']]}
+    result = edited_scene(scene, [], [], [[0, 3, 0, 'minecraft:stone_bricks']], size=(1, 6, 1), ground=True)
+    assert [row[:4] for row in result['blocks']] == [[0, 1, 0, 0], [0, 2, 0, 0], [0, 0, 0, 0]]
+    assert scene['blocks'][0][1] == 4
+    for added in ([[1, 3, 0, 'minecraft:stone_bricks']], [[0, 4, 0, 'minecraft:stone_bricks']]):
+        with pytest.raises(ValueError):
+            edited_scene(scene, [], [], added, size=(1, 6, 1))

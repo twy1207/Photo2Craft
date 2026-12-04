@@ -7,6 +7,9 @@ const stage = $('stage');
 const canvas = $('model');
 const reference = $('reference');
 const extent = $('extent');
+const conversionForm = $('convert-form');
+const convertExample = $('convert-example');
+const conversionStatus = $('conversion-status');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -37,15 +40,20 @@ scene.add(selectionBox);
 
 let mesh, current, catalog, activeClay;
 let span = 80, distance = 150, generation = 0, pending;
+let converting = false;
+const lastVariant = new Map();
 const target = new THREE.Vector3();
 const viewButtons = [...document.querySelectorAll('[data-view]')];
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let press, renderedRows = [];
 const editor = createBlockEditor(() => {
-  renderBlocks(current);
+  updateGestures();
   updateSummary();
-  draw();
+  if (!editor.slicing) {
+    renderBlocks(current);
+    draw();
+  }
 });
 
 function modelViewport(width, height) {
@@ -113,24 +121,31 @@ viewButtons.forEach((button) => button.addEventListener('click', () => {
   setView(button.dataset.view);
 }));
 
+function updateGestures() {
+  controls.enabled = !activeClay && !editor.slicing;
+  $('model-title').textContent = editor.slicing ? $('edit-mode').selectedOptions[0].textContent : '3D 건축물';
+  $('gesture-help').textContent = editor.slicing ? '겉면을 보거나 단면의 깊이를 골라 드래그합니다.'
+    : activeClay ? '미리보기와 같은 카메라입니다. 시점 버튼을 누르면 자유 회전으로 돌아갑니다.'
+      : '드래그 회전 · 휠 확대 · 오른쪽 드래그·방향키 이동';
+}
+
 function showReference() {
   const wasClay = activeClay;
   activeClay = current.clay?.find((view) => String(view.index) === reference.value);
   const photo = $('photo');
   const credit = $('credit');
+  const local = current.clay_source === 'local_glb';
+  const referenceName = local ? 'GLB' : 'Clay';
   const url = activeClay?.url ?? current.photo;
   photo.hidden = !url;
   $('reference-empty').hidden = Boolean(url);
   if (url) photo.src = url;
   else photo.removeAttribute('src');
-  $('photo-title').textContent = activeClay ? 'Clay 미리보기' : '원본 사진';
-  photo.alt = activeClay ? `Clay 시점 ${activeClay.index + 1}` : `${current.title} 원본 사진`;
+  $('photo-title').textContent = activeClay ? `${referenceName} 미리보기` : '원본 사진';
+  photo.alt = activeClay ? `${referenceName} 시점 ${activeClay.index + 1}` : `${current.title} 원본 사진`;
   credit.replaceChildren();
   stage.dataset.clay = String(Boolean(activeClay));
-  controls.enabled = !activeClay;
-  $('gesture-help').textContent = activeClay
-    ? 'Clay와 같은 카메라입니다. 시점 버튼을 누르면 자유 회전으로 돌아갑니다.'
-    : '드래그 회전 · 휠 확대 · 오른쪽 드래그·방향키 이동';
+  updateGestures();
 
   if (activeClay) {
     const { target: center, radius, fov } = current.clay_camera;
@@ -144,7 +159,7 @@ function showReference() {
     clayCamera.updateProjectionMatrix();
     clearViewSelection();
     const percent = (value) => `${(100 * value).toFixed(1)}%`;
-    credit.textContent = activeClay.matched
+    credit.textContent = local ? 'GLB에서 로컬로 렌더링한 시점입니다.' : activeClay.matched
       ? `GLB와 Clay 윤곽 일치 ${percent(activeClay.alignment)}`
       : '윤곽 정렬이 낮아 이 시점을 외곽 보정에서 제외했습니다.';
   } else if (current.credit) {
@@ -168,23 +183,29 @@ function renderBlocks(data) {
     mesh.material.dispose();
     mesh.dispose();
   }
-  const { size, scene: blocks } = data;
-  const { removed, selected, bounds } = editor;
-  const count = blocks.blocks.length - removed.size;
-  mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial(), count);
+  const { size } = data;
+  const { selected, bounds, pending } = editor;
+  const entries = new Map(editor.blocks);
+  for (const [key, name] of pending ?? []) {
+    if (name !== null) entries.set(key, [...key.split(',').map(Number), name]);
+  }
+  mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial(), entries.size);
   const matrix = new THREE.Matrix4();
-  const colors = blocks.palette.map((name) => new THREE.Color(data.colors[name] || '#f000ff'));
+  const colors = new Map(Object.entries(data.colors).map(([name, color]) => [name, new THREE.Color(color)]));
   const highlight = new THREE.Color('#d74b15');
+  const additionColor = new THREE.Color('#67c8b0');
+  const fallback = new THREE.Color('#f000ff');
   renderedRows = [];
-  blocks.blocks.forEach(([x, y, z, palette], index) => {
-    if (removed.has(index)) return;
+  for (const [key, [x, y, z, name]] of entries) {
     // Data: +x is screen-right and +z goes back. Map data z to Three's -z
     // so its right-handed camera matches the CPU preview rather than mirroring it.
     matrix.makeTranslation(x+.5-size[0]/2, y+.5, size[2]/2-z-.5);
     mesh.setMatrixAt(renderedRows.length, matrix);
-    mesh.setColorAt(renderedRows.length, selected.has(index) ? highlight : colors[palette]);
-    renderedRows.push(index);
-  });
+    const color = pending?.has(key) ? (pending.get(key) === null ? highlight : additionColor)
+      : selected.has(key) ? highlight : (colors.get(name) ?? fallback);
+    mesh.setColorAt(renderedRows.length, color);
+    renderedRows.push(key);
+  }
   mesh.instanceMatrix.needsUpdate = true;
   mesh.instanceColor.needsUpdate = true;
   mesh.computeBoundingSphere();
@@ -235,8 +256,8 @@ function renderBuilding(data) {
 }
 
 function updateSummary() {
-  const blockCount = current.block_count - editor.removed.size;
-  $('variant-label').textContent = editor.removed.size ? '편집 결과' : current.variant;
+  const blockCount = editor.blocks.size;
+  $('variant-label').textContent = editor.edited ? '편집 결과' : current.variant;
   $('summary').textContent = `${current.size.join(' × ')} 블록 · ${blockCount.toLocaleString('ko-KR')}개`;
 }
 
@@ -277,15 +298,15 @@ async function loadExample(id) {
     const clayViews = data.clay ?? [];
     const referenceValues = ['photo', ...clayViews.map((view) => String(view.index))];
     current = data;
+    lastVariant.set(`${data.building}/${data.extent ?? null}`, data.id);
     activeClay = undefined;
     controls.enabled = true;
     editor.open(data);
     renderBuilding(data);
-    if (reference.length !== referenceValues.length || referenceValues.some((value, i) => reference.options[i].value !== value)) {
-      reference.replaceChildren(new Option('원본 사진', 'photo'), ...clayViews.map(
-        (view) => new Option(`Clay ${view.index + 1}`, String(view.index)),
-      ));
-    }
+    const referenceName = data.clay_source === 'local_glb' ? 'GLB' : 'Clay';
+    reference.replaceChildren(new Option('원본 사진', 'photo'), ...clayViews.map(
+      (view) => new Option(`${referenceName} ${view.index + 1}`, String(view.index)),
+    ));
     reference.hidden = !clayViews.length;
     reference.value = referenceValues.includes(selectedReference) ? selectedReference : 'photo';
     showReference();
@@ -306,33 +327,87 @@ async function loadExample(id) {
   }
 }
 
-function showVariants(variants, preferred) {
+function showVariants(variants, preferred, preferredId) {
+  const isConverted = (entry) => entry.id.startsWith(`${entry.building}-converted-`);
+  const mixed = variants.some(isConverted) && variants.some((entry) => !isConverted(entry));
   $('variants').replaceChildren(...variants.map((variant) => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = variant.variant;
+    button.textContent = mixed ? (isConverted(variant) ? '새 변환 ' : '저장 예제 ') + variant.variant : variant.variant;
     button.dataset.example = variant.id;
     button.setAttribute('aria-pressed', 'false');
     button.addEventListener('click', () => loadExample(variant.id));
     return button;
   }));
-  const initial = variants.find((variant) => variant.variant === preferred) ?? variants[0];
+  const initial = variants.find((variant) => variant.id === preferredId) ??
+    variants.find((variant) => variant.variant === preferred) ?? variants[0];
   loadExample(initial.id);
 }
 
-function selectBuilding(id) {
+function selectBuilding(id, preferredSize, preferredId) {
   const entries = catalog.filter((item) => item.building === id);
-  const sizes = [...new Set(entries.map((entry) => entry.extent))].filter(Number.isInteger).sort((a, b) => a - b);
+  const convertible = entries.some((entry) => entry.convertible);
+  const available = entries.map((entry) => entry.extent).filter(Number.isInteger);
+  const sizes = [...new Set([...available, ...(convertible ? [32, 48, 64] : [])])].sort((a, b) => a - b);
+  const start = preferredSize ?? entries[0].extent;
+  convertExample.hidden = !convertible;
   $('extent-control').hidden = sizes.length < 2;
   extent.replaceChildren(...sizes.map((size) => new Option(`${size}블록`, String(size))));
-  extent.value = String(entries[0].extent);
-  showVariants(entries.filter((entry) => entry.extent === entries[0].extent));
+  extent.value = String(start);
+  showVariants(entries.filter((entry) => entry.extent === start), undefined, preferredId ?? lastVariant.get(`${id}/${start}`));
 }
+
+function populateBuildings() {
+  const unique = [...new Map(catalog.map((entry) => [entry.building, entry])).values()];
+  $('building').replaceChildren(...unique.map((entry) => new Option(entry.title, entry.building)));
+  return unique;
+}
+
+async function convert(body) {
+  if (converting) return;
+  converting = true;
+  const previousSize = current?.extent;
+  const form = body instanceof FormData;
+  const submit = conversionForm.querySelector('button');
+  $('building').disabled = extent.disabled = submit.disabled = convertExample.disabled = true;
+  conversionStatus.hidden = false;
+  conversionStatus.textContent = 'GLB에서 블록과 미리보기를 만드는 중입니다…';
+  try {
+    const response = await fetch('/api/convert', {
+      method: 'POST',
+      ...(form ? { body } : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'GLB를 변환하지 못했습니다.');
+    catalog = (await getJSON('/api/examples')).examples;
+    populateBuildings();
+    $('building').value = result.building;
+    selectBuilding(result.building, result.extent, result.example);
+    conversionStatus.textContent = `최장변 ${result.extent}블록으로 변환했습니다.`;
+  } catch (error) {
+    if (previousSize !== undefined) extent.value = String(previousSize);
+    conversionStatus.textContent = error.message;
+  } finally {
+    converting = false;
+    $('building').disabled = extent.disabled = submit.disabled = convertExample.disabled = false;
+  }
+}
+
+convertExample.addEventListener('click', () => convert({ building: $('building').value, extent: Number(extent.value) }));
+conversionForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  convert(new FormData(conversionForm));
+});
 $('building').addEventListener('change', (event) => selectBuilding(event.target.value));
 extent.addEventListener('change', () => {
   const building = $('building').value;
-  const entries = catalog.filter((entry) => entry.building === building && entry.extent === Number(extent.value));
-  showVariants(entries, current?.building === building ? current.variant : undefined);
+  const size = Number(extent.value);
+  const entries = catalog.filter((entry) => entry.building === building && entry.extent === size);
+  if (entries.length) {
+    showVariants(entries, current?.building === building ? current.variant : undefined, lastVariant.get(`${building}/${size}`));
+  } else {
+    convert({ building, extent: size });
+  }
 });
 $('photo').addEventListener('error', () => {
   $('photo').alt = '비교 이미지를 불러오지 못했습니다.';
@@ -341,10 +416,7 @@ $('photo').addEventListener('error', () => {
 try {
   catalog = (await getJSON('/api/examples')).examples;
   if (!catalog.length) throw new Error('empty catalog');
-  const unique = [...new Map(catalog.map((entry) => [entry.building, entry])).values()];
-  $('building').replaceChildren(...unique.map((entry) => {
-    const option = document.createElement('option'); option.value = entry.building; option.textContent = entry.title; return option;
-  }));
+  const unique = populateBuildings();
   $('building').disabled = false;
   selectBuilding(unique[0].building);
 } catch {

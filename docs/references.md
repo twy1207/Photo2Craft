@@ -7,14 +7,14 @@
 | Pillow 13.0.0 | 사진 처리와 비교 PNG | [Pillow](https://github.com/python-pillow/Pillow), [MIT-CMU](https://github.com/python-pillow/Pillow/blob/main/LICENSE) |
 | Pydantic 2.14.3 | 계획 구조와 관계 검증 | [Pydantic](https://github.com/pydantic/pydantic), [MIT](https://github.com/pydantic/pydantic/blob/main/LICENSE) |
 | pytest 9.2.0 | 최소 회귀 검증, 개발 의존성 | [pytest](https://github.com/pytest-dev/pytest), MIT |
-| Three.js 0.187.0 | 브라우저의 블록 3D 렌더링·OrbitControls | [공식 저장소](https://github.com/mrdoob/three.js), MIT. 원문 [LICENSE](photo2craft/web/vendor/three/LICENSE) 동봉 |
+| Three.js 0.187.0 | 브라우저의 블록 3D 렌더링·OrbitControls | [공식 저장소](https://github.com/mrdoob/three.js), MIT. 원문 [LICENSE](../photo2craft/web/vendor/three/LICENSE) 동봉 |
 | Gradio Client 2.7.2 | TRELLIS.2 전처리·GLB 생성 호출과 파일 다운로드 | [Gradio Python Client](https://www.gradio.app/docs/python-client/client), Apache-2.0 |
 | Hugging Face Hub 2.4.0 | 로컬 토큰과 ZeroGPU 무료 잔량 조회 | [공식 Python 클라이언트](https://github.com/huggingface/huggingface_hub), Apache-2.0 |
 | TRELLIS.2 Space | 사진 전처리와 GLB 생성, 동봉된 Clay 이미지의 출처 | [Space 소스](https://huggingface.co/spaces/microsoft/TRELLIS.2/blob/main/app.py), [코드 라이선스 MIT](https://github.com/microsoft/TRELLIS.2/blob/main/LICENSE), [모델 카드 MIT](https://huggingface.co/microsoft/TRELLIS.2-4B) |
 | NumPy 2.5.5 | 삼각형과 블록의 교차 계산, Clay 실루엣 비교 | [공식 저장소](https://github.com/numpy/numpy), [BSD-3-Clause](https://github.com/numpy/numpy/blob/main/LICENSE.txt) |
 | trimesh 5.2.2 | GLB 삼각형과 장면 좌표 읽기 | [공식 저장소와 MIT 라이선스](https://github.com/mikedh/trimesh) |
 
-Three.js 파일과 MIT 라이선스는 npm 배포본에서 가져왔다. 버전, 원본 URL과 파일별 해시는 동봉된 기록에서 확인할 수 있다. [Three.js 출처 기록](photo2craft/web/vendor/three/provenance.json)
+Three.js 파일과 MIT 라이선스는 npm 배포본에서 가져왔다. 버전, 원본 URL과 파일별 해시는 동봉된 기록에서 확인할 수 있다. [Three.js 출처 기록](../photo2craft/web/vendor/three/provenance.json)
 
 Clay 시점을 맞출 때 공식 TRELLIS.2 코드의 카메라 배치와 GLB 축 변환을 참고했다. [카메라 배치](https://github.com/microsoft/TRELLIS.2/blob/main/trellis2/utils/render_utils.py#L93-L99) · [GLB 축 변환](https://github.com/microsoft/TRELLIS.2/blob/main/o-voxel/o_voxel/postprocess.py#L297-L306)
 
@@ -39,4 +39,4 @@ Clay 시점을 맞출 때 공식 TRELLIS.2 코드의 카메라 배치와 GLB 축
 ## 게임 내보내기와 동봉 예제
 
 - Java Edition 26.3의 데이터팩 버전, `pack.mcmeta` 형식과 블록 상태의 `id` 필드를 공식 변경 사항에서 확인했다. 설치된 26.3 JAR의 동봉 NBT를 대조하고 같은 JAR의 구조물 로더로 내보낸 ZIP을 검증했다. [26.3 변경 사항](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3) · [팩 메타데이터 형식](https://www.minecraft.net/en-us/article/minecraft-snapshot-25w31a)
-- 동봉 예제는 CC0 사진과 이 사진에서 생성한 TRELLIS.2 GLB·Clay, 저장된 외벽 판정, 변환한 블록과 Java 파일로 구성했다. [동봉 예제 출처](examples/gothic-mesh/source.json)
+- 동봉 예제는 CC0 사진과 이 사진에서 생성한 TRELLIS.2 GLB·Clay, 저장된 외벽 판정, 변환한 블록과 Java 파일로 구성했다. [동봉 예제 출처](../examples/gothic-mesh/source.json)

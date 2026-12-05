@@ -37,19 +37,6 @@ def warning_labels(warnings):
 class ExampleCatalog:
     def __init__(self, examples: Path):
         root = examples.resolve()
-        local_meshes = root.parent / '.local' / 'trellis'
-        # The first available result for a building is its default size.
-        mesh_directories = {
-            'gothic': (
-                ('gothic-regen', 'gothic-clay-512-review'),
-                ('gothic', 'gothic-block-check'),
-            ),
-            'schroder': (
-                ('schroder-64', 'schroder-block-review-64'),
-                ('schroder', 'schroder-block-review'),
-                ('schroder-56', 'schroder-block-review-56'),
-            ),
-        }
         definitions = [
             ('gothic-base', 'gothic', '박공지붕 주택', '기본 결과',
              'gothic/run-04/plan.json', 'gothic/run-04/input.jpg', 'gothic/source.json'),
@@ -59,27 +46,9 @@ class ExampleCatalog:
              'schroder/replay-01/plan.json', 'schroder/run-01/input.jpg', 'schroder/source.json'),
         ]
         self.entries, self.photos, self.mesh_assets, self.sources = {}, {}, {}, {}
-        loaded_meshes = set()
         for key, building, title, variant, plan_file, photo_file, credit_file in definitions:
-            if building in loaded_meshes:
-                continue
             photo_credit = json.loads((root/credit_file).read_text(encoding='utf-8'))
             credit = {k: photo_credit[k] for k in ('author', 'license', 'page')}
-            for result_id, folder in mesh_directories[building]:
-                found = False
-                for suffix in ('-smooth', '-final', '-planar', '-polished', ''):
-                    mesh_directory = local_meshes / f'{folder}{suffix}'
-                    if (mesh_directory / 'mesh-review.json').is_file():
-                        self.add_mesh_result(mesh_directory, building=building, result_id=result_id,
-                                             title=title, credit=credit)
-                        loaded_meshes.add(building)
-                        found = True
-                        break
-                if found and building == 'gothic':
-                    break
-            if building in loaded_meshes:
-                continue
-
             plan, result, _ = compile_document(parse_plan_json((root/plan_file).read_text(encoding='utf-8')))
             self.photos[key] = (root/photo_file).read_bytes()
             self.entries[key] = {

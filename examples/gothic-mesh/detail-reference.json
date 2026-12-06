@@ -1,0 +1,11 @@
+{
+  "mesh_sha256": "9ceef6df579a4a0d0c1c1228123d3272d5b31bd9cc58c6cf502d02f8a655b32e",
+  "extent": 48,
+  "front_yaw": 0,
+  "size": [48, 27, 35],
+  "details": [
+    {"id": "wing_door", "kind": "door", "direction": "front", "material": "sample_glb", "depth_range": [1.05, 1.75], "outline_xy": [[188, 689], [238, 689], [238, 927], [188, 927]]},
+    {"id": "recessed_door", "kind": "door", "direction": "front", "material": "sample_glb", "depth_range": [13.2, 14.1], "outline_xy": [[493, 675], [557, 675], [557, 897], [493, 897]]},
+    {"id": "porch_shrub", "kind": "foliage", "direction": "front", "material": "oak_leaves", "depth_range": [0.7, 3.35], "outline_xy": [[384, 769], [458, 769], [458, 953], [384, 953]]}
+  ]
+}

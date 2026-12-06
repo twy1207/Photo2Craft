@@ -1,0 +1,9 @@
+{
+  "mesh_sha256": "4a6368e87fb5b7ba88ab14dbea623d2036765125331f1e4f42423e1543df3b77",
+  "extent": 48,
+  "front_yaw": 0,
+  "size": [48, 20, 41],
+  "details": [
+    {"id": "entry_door", "kind": "door", "direction": "front", "material": "sample_glb", "depth_range": [24.15, 25.15], "outline_xy": [[397, 604], [499, 604], [499, 909], [397, 909]]}
+  ]
+}

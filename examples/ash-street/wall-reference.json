@@ -1,0 +1,10 @@
+{
+  "mesh_sha256": "10d55d3456e9648f048e1df3d15961c7dc75e4a19b649a309dc482a1147fcf63",
+  "extent": 64,
+  "front_yaw": 0,
+  "size": [46, 53, 64],
+  "lit_wall": {"direction": "front", "outline_xy": [[435, 698], [717, 698], [717, 868], [435, 868]]},
+  "shaded_walls": [
+    {"direction": "back", "depth": 50.1, "outline_xy": [[217, 698], [717, 698], [717, 755], [217, 755]]}
+  ]
+}

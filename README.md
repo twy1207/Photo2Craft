@@ -1,32 +1,42 @@
 # Photo2Craft
 
-건물 사진과 그 사진에서 생성한 GLB를 Minecraft 블록으로 변환한다. 사진과 보정 전후를 웹에서 비교하고, 블록을 편집한 뒤 Java Edition 26.3 데이터팩으로 저장할 수 있다.
+건물 사진과 그 사진에서 생성한 GLB를 **Minecraft에서 편집하고 배치할 수 있는 건축물**로 변환한다. 고딕 주택의 뾰족한 창과 가는 현관 기둥처럼 격자에서 쉽게 뭉개지는 특징을 복원하는 것이 목표다. 웹에서 보정 전후를 비교하고, 블록을 편집해 Java Edition 26.3 데이터팩으로 저장할 수 있다. [공개 GitHub 저장소](https://github.com/twy1207/Photo2Craft)
+
+![American Gothic House 입력 사진과 최장변 48블록으로 보정한 최종 건축물의 3D 렌더](docs/demo/photo2craft-gothic-demo.png)
 
 ## 결과 미리 보기
 
-### 고딕 주택 창문 보정
+### 고딕 주택 · 최장변 48블록
 
-원본 사진에서 찾은 창의 윤곽을 GLB의 6방향 정투영으로 확인한 벽에 맞췄다. 박공, 현관, 옆벽의 창 4곳을 블록 격자에 옮긴 별도 실험이다.
+동봉한 사진과 GLB를 현재 코드로 다시 변환한 **6,827블록** 결과다. 검토한 창 8곳과 현관 2곳을 살리고, 현관 기둥 네 개를 폭 1블록의 흰색 몸통으로 맞췄다. 같은 지붕의 경사면에는 대표 재질을 적용했다. 아래는 같은 방향에서 본 GLB와 블록 보정 전후다.
 
-![고딕 주택 원본 사진에서 표시한 창 윤곽과 블록 보정 전후](docs/demo/gothic-window-comparison.png)
+![고딕 주택 GLB와 보정 전후를 나란히 비교한 이미지. 현관 기둥 네 개와 창을 복원하고 지붕 재질을 통일했다.](docs/demo/gothic-latest-comparison.png)
 
-### 웹 블록 편집과 Java 내보내기
+### Ash Street School · 최장변 64블록
 
-정면·후면 등 6방향에서 겉면이나 단면을 고르고, 영역을 드래그해 블록을 제거하거나 재질을 바꾼다. 최장변을 32·48·64블록으로 바꿔 변환할 수 있다.
+창 17곳과 현관을 적용한 **12,183블록** 결과다. 어두운 뒷면은 같은 GLB의 밝은 외벽에서 재질을 확인할 수 있었던 39칸에 벽돌색을 적용했다. 근거가 부족한 하단은 어두운 색이 남아 있다.
 
-![고딕 주택 사진과 웹 편집기의 블록 단면 및 저장 버튼](docs/demo/gothic-web-editor.png)
+![Ash Street School 정면과 뒷면의 GLB, 보정 전, 보정 후. 정면의 벽돌과 창을 살렸고 뒷벽 일부에 벽돌색을 복원했다.](docs/demo/ash-street-latest-comparison.png)
 
-동봉 고딕 예제는 보정 후 6,913블록이다. 웹에서 한 블록을 제거한 6,912블록 편집본을 Java 26.3 데이터팩으로 내보냈고, 게임의 구조물 로더로 좌표와 재질이 편집본과 일치함을 확인했다. [예제와 편집본](examples/gothic-mesh/README.md) · [검증 기록](docs/experiments.md#java-edition-263-내보내기)
+신규 주택 렌더의 48블록 자동 변환에서는 정면 삼각창을 유리 18칸으로 표현했다. 슈뢰더 주택의 저장 보정본에서는 검토한 기단 1,000열을 같은 높이에 맞췄다. [슈뢰더 기단 전후 비교](docs/demo/schroder-foundation-comparison.png)
 
-### 슈뢰더 주택 기단 보정
+### 웹에서 밝기와 색 통합 조절
 
-아래쪽 정투영과 원본 사진으로 건물 하단을 확인하고, 선택한 기단 1,000열을 Y=3에 맞췄다. 아래 그림의 초록색이 같은 높이에 맞춘 범위다.
+편집 팔레트는 31종이다. **밝기 조절**에서 전체나 선택 영역의 블록을 같은 재질 계열의 밝거나 어두운 블록으로 교체한다. **색 통합**에서는 강도를 고르고, GLB에서 같은 표면으로 확인한 작은 얼룩을 주변 재질로 통일한다. 아래는 실제 편집 결과의 정면과 뒷면이다. [편집 방법](docs/usage.md#웹-블록-편집)
 
-![슈뢰더 주택의 기단 수평 보정 전후와 아래에서 본 접촉 높이 비교](docs/demo/schroder-foundation-comparison.png)
+![고딕 주택 정면의 밝기 조절과 Ash Street School 뒷면의 강한 색 통합 전후. 학교 뒷면에서 바뀐 31칸을 표시했다.](docs/demo/material-editing-comparison.png)
 
-## 키 없이 웹 데모 실행
+## 변환과 보정
 
-Windows와 Python 3.12 기준이다. 저장소 루트에서 실행한다.
+1. GLB 삼각형이 걸치는 칸을 블록으로 만들고, 각 칸의 표면 텍스처를 Minecraft 재질에 맞춘다. 뷰어의 **보정 전**은 이 초안이다.
+2. 같은 GLB의 여러 방향 실루엣과 표면 깊이로 외곽을 확인한다. 지붕과 벽의 단차를 줄이고, 벽 하단의 지지 높이가 확인된 곳에 기단을 채운다.
+3. 창은 투명도와 외벽 대비, 표면 깊이를 확인해 유리로 표시한다. 연결된 지붕·외벽과 반복 기둥은 색조와 질감을 비교해 재질을 통일한다. 예제별 검토 기준은 같은 GLB를 새 크기로 변환할 때 표면 깊이를 다시 확인해 적용한다.
+
+새 사진·GLB 업로드에도 공통 자동 보정이 적용된다. 예제 목록에서 변환하면 저장된 검토 기준도 함께 사용한다. 같은 고딕 GLB의 48블록 비교에서 자동 변환은 창 4곳, 검토 기준을 적용한 예제는 창 8곳을 표시했다. 기본 변환의 재질과 뒷면 품질은 GLB에 담긴 텍스처와 형태에 따라 달라진다. 텍스처가 없는 GLB는 기본 흰 블록으로 표시한다. 별도 사진 검토에는 Gemini를 사용했다. [보정 실행과 저장 응답 재현](docs/usage.md) · [검증 기록](docs/experiments.md)
+
+## 실행과 편집
+
+Windows와 Python 3.12 환경에서 저장소 루트의 PowerShell을 사용한다.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -34,14 +44,48 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m photo2craft.cli serve
 ```
 
-[로컬 뷰어](http://127.0.0.1:8000)에서 **고딕 주택 GLB 예제**를 선택한다. 원본 사진과 미리 생성한 GLB, 보정 전후 블록이 동봉돼 있다. 자신의 입력을 쓰려면 **내 사진·GLB 열기**에서 같은 건물의 사진과 GLB를 선택한다. 기본 변환·편집·내보내기는 설치 후 로컬에서 실행된다.
+1. **고딕 주택**을 열면 최장변 48블록의 6,827블록 동봉 결과가 표시된다. 입력 GLB, 보정 전, 보정 후를 전환하고 네 방향에서 비교한다. **블록 변환**을 누르면 건물의 기본 크기로 다시 변환하며, 진행 상황과 결과를 알림창에서 볼 수 있다. [로컬 뷰어](http://127.0.0.1:8000) · [동봉한 사진과 GLB](examples/gothic-mesh/)
+2. 변환 후 **블록 편집 → 크기 조절**에서 최장변을 16~96블록 사이로 입력한다. ▲·▼로 1블록씩 조절할 수 있다. **새 크기 미리보기**를 누르면 같은 GLB를 다시 블록으로 변환하고, 윤곽·창·문·재질 보정을 새 격자에 적용한다. **크기 적용** 후에는 바로 내보낼 수 있으며, **되돌리기**로 이전 크기와 편집을 복원할 수 있다. 재질, 밝기, 색 통합, 기단도 조절할 수 있으며, 편집본은 블록 JSON 또는 **Java 데이터팩 저장**으로 내보낸다.
 
-## 변환과 보정
+초기에는 건물 사진 한 장으로 변환을 시작할 수 있었다. Photo2Craft의 CLI가 Hugging Face의 공식 **Microsoft TRELLIS.2 API**로 사진에서 GLB를 생성했고, 이 GLB를 Minecraft 블록으로 변환했다. 2026년 12월 2일 공식 Space 업데이트 이후, 프로젝트에서 확인한 GLB 생성 요청은 GPU 시간 360초를 요구해 무료 ZeroGPU 한도인 300초를 초과했고 생성이 거절됐다. [12월 2일 Space 업데이트](https://huggingface.co/spaces/microsoft/TRELLIS.2/commit/f345c5274b7c85fdd3ea3031033ec75ae5dd8284) · [ZeroGPU 무료 한도](https://huggingface.co/docs/hub/spaces-zerogpu#usage-tiers) · [실행 기록과 CLI 안내](docs/usage.md#선택-기능인-trellis2-glb-요청)
 
-1. GLB의 표면을 블록 격자로 옮기고 텍스처를 Minecraft 재질로 매칭한다.
-2. 사진 기반 검토에서는 창 윤곽을 사진에서 찾고, GLB의 6방향 정투영을 기준으로 벽 위치를 맞춘다. 아래쪽 정투영으로 확인한 기단 범위를 수평으로 보정한다.
-3. 웹 편집본을 블록 JSON이나 Java 26.3 데이터팩으로 저장한다. [Java 배치 방법](docs/usage.md#minecraft-java-edition-263에-배치)
+현재 새 건물을 변환하려면 웹 뷰어의 **내 사진·GLB 열기**에서 같은 건물의 사진과 미리 생성한 GLB를 선택하고, 첫 변환의 최장변을 32·48·64블록 중에서 고른다. 동봉한 고딕 주택 예제에는 두 파일이 모두 들어 있어 설치 후 API 키나 인터넷 연결 없이 변환·편집·내보내기까지 실행할 수 있다.
 
-공식 TRELLIS.2의 새 GLB 요청은 선택 기능이다. 2026년 12월 4일 테스트에서는 해상도 512 요청에 필요한 360초가 무료 한도 300초를 넘겨 거절됐다. 동봉한 GLB나 이미 확보한 GLB로 변환과 편집을 실행할 수 있다.
+저장소의 `photo2craft/`에 변환 코드와 웹 뷰어가 있고, `examples/gothic-mesh/`에 독립 실행용 예제가 있다. 학교와 슈뢰더의 비교 이미지는 이 README에서 볼 수 있다. 신규 주택을 포함한 다른 로컬 예제의 결과는 검증 기록에 정리했다. [동봉 예제 안내](examples/gothic-mesh/README.md) · [검증 기록](docs/experiments.md)
 
-[설치·CLI·저장 응답 재현](docs/usage.md) · [실험과 검증](docs/experiments.md) · [출처와 라이선스](docs/references.md)
+## Minecraft Java Edition 26.3에 데이터팩 적용
+
+1. **Java 데이터팩 저장**으로 받은 ZIP 또는 동봉 ZIP을 압축 상태 그대로 월드의 `datapacks` 폴더에 넣는다. Windows 기본 경로는 `%APPDATA%\.minecraft\saves\<월드 이름>\datapacks`다. [동봉 데이터팩 ZIP](examples/gothic-mesh/java/photo2craft-building.zip)
+2. 명령 사용 권한이 있는 월드에서 채팅창에 아래 명령을 순서대로 입력한다. `/datapack list enabled`에서 팩이 활성화됐는지 확인한다. `~ ~ ~`은 명령을 실행한 위치를 배치 시작점으로 사용한다. 플레이 중인 월드에서는 빈 공간에 배치한다. [데이터팩 목록 명령](https://minecraft.wiki/w/Commands/datapack) · [구조물 배치 명령](https://minecraft.wiki/w/Commands/place)
+
+```mcfunction
+/reload
+/datapack list enabled
+/place template photo2craft:building ~ ~ ~
+```
+
+### 한 월드에 데이터팩 여러 개 넣기
+
+내보낼 때 **구조물 이름**에 건물별로 다른 이름을 입력한다. 소문자 영문, 숫자, 밑줄, 하이픈으로 1~48자를 입력할 수 있다. 구조물 이름은 ZIP 파일과 배치 명령에 함께 반영된다.
+
+| 구조물 이름 | ZIP 파일 | 배치 명령 예시 |
+| --- | --- | --- |
+| `gothic_house` | `photo2craft-gothic_house.zip` | `/place template photo2craft:gothic_house ~ ~ ~` |
+| `ash_school` | `photo2craft-ash_school.zip` | `/place template photo2craft:ash_school 160 64 240` |
+
+이미 받은 ZIP은 내부의 `data/photo2craft/structure/`에서 `.nbt` 파일 이름을 확인한다. 예를 들어 `ash_school.nbt`의 배치 ID는 `photo2craft:ash_school`이다. 여러 ZIP에 `building.nbt`가 있으면 각 건물을 서로 다른 이름으로 다시 내보낸다. ZIP만 가지고 있다면 복사본에서 내부 `.nbt` 파일을 건물마다 다른 이름으로 바꾼 뒤, 최상위에 `pack.mcmeta`와 `data/`가 오도록 압축한다. CLI에서는 `export-java`에 `--name gothic_house`처럼 지정할 수 있다. [상세 배치 방법](docs/usage.md#minecraft-java-edition-263에-배치) · [구조물 파일 경로](https://minecraft.wiki/w/Structure_file)
+
+## 동작 검증
+
+- 동봉 사진과 GLB로 고딕 주택을 다시 변환해 저장본과 **6,827개 블록의 좌표와 재질**을 대조했다.
+- 설치된 **Minecraft Java 26.3 구조물 로더**로 동봉한 고딕 편집본 **6,826블록**과 색 통합을 적용한 학교 편집본 **12,183블록**의 좌표와 재질을 각각 대조했다. [동봉 데이터팩 ZIP](examples/gothic-mesh/java/photo2craft-building.zip) · [검증 기록](docs/experiments.md#java-edition-263-내보내기)
+- 자동 테스트 **126개**가 통과했다.
+
+## 출처와 라이선스
+
+**Photo2Craft 자체 코드 라이선스는 선택 보류 상태다.** 외부 코드와 자료의 출처 및 라이선스는 다음과 같다. [전체 참고자료와 라이선스](docs/references.md)
+
+- **Three.js와 로더**는 웹 3D 표시에 사용하는 MIT 라이브러리다. 배포 원문과 파일별 출처를 동봉했다. [Three.js 저장소](https://github.com/mrdoob/three.js) · [동봉 라이선스](photo2craft/web/vendor/three/LICENSE) · [출처 기록](photo2craft/web/vendor/three/provenance.json)
+- **Microsoft TRELLIS.2**는 사진에서 GLB를 생성하는 데 사용했다. 카메라 배치와 GLB 축 변환은 공식 코드의 구현을 참고했다. [모델](https://huggingface.co/microsoft/TRELLIS.2-4B) · [MIT 라이선스](https://github.com/microsoft/TRELLIS.2/blob/main/LICENSE) · [참고한 코드](docs/references.md#실행-의존성과-서비스)
+- **고딕 주택 사진**은 Ser Amantio di Nicolao의 CC0 1.0 사진을 축소해 사용했다. [Wikimedia Commons 원본과 라이선스](https://commons.wikimedia.org/wiki/File:American_Gothic_House_-_front_of_house.jpg)
+- **학교 예제**는 Carol M. Highsmith의 사진을 바탕으로 한 GLB에서 비교 이미지를 렌더링했다. 미국 의회도서관의 항목에는 알려진 공개 제한이 없다고 표시돼 있다. [Library of Congress 원본 기록](https://www.loc.gov/item/2017882400/)

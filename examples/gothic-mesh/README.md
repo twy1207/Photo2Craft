@@ -1,26 +1,23 @@
 # 고딕 주택 GLB 예제
 
-American Gothic House의 사진, TRELLIS.2 GLB와 같은 생성의 Clay 8장, 공동 검토 응답, 보정 전후 블록이 들어 있다. 키 없이 기본 웹 뷰어에서 **고딕 주택 GLB 예제**를 선택한다. [보정 비교](windows-preview.jpg)
+American Gothic House의 사진, TRELLIS.2 GLB, 같은 GLB의 Clay 8장, 검토 기준과 보정 전후 블록을 동봉했다. 기본 웹 뷰어에서 **고딕 주택**을 열면 48×27×35 격자에 배치된 6,827블록을 볼 수 있다. [보정 전후 비교](../../docs/demo/gothic-latest-comparison.png)
 
 ## 저장된 입력으로 다시 만들기
 
-저장소 루트의 PowerShell에서 실행한다. `outputs/gothic-glb-replay`는 새 폴더를 쓴다.
+저장소 루트의 PowerShell에서 실행한다.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[mesh]"
-New-Item -ItemType Directory -Force outputs | Out-Null
-Copy-Item -LiteralPath examples\gothic-mesh -Destination outputs\gothic-glb-replay -Recurse
-.\.venv\Scripts\python.exe -m photo2craft.cli finish-mesh-review outputs\gothic-glb-replay --facade-review --window-view 2 --window-view 1
-.\.venv\Scripts\python.exe -m photo2craft.cli serve --mesh-result outputs\gothic-glb-replay\result
+.\.venv\Scripts\python.exe -m photo2craft.cli serve
 ```
 
-저장한 실제 Gemini 결정과 입력 파일 해시를 사용한다. 최장변은 48블록이고 결과는 48×27×35 격자의 6,913블록이다.
+뷰어의 **고딕 주택**에서 **블록 변환**을 누르면 기본 크기인 최장변 48블록으로 변환한다. 동봉한 창·현관 검토 기준을 같은 GLB의 표면 깊이와 맞춰 적용해 6,827블록을 재현한다. API 키가 필요 없다. 이전 외벽 검토에 사용한 Gemini 응답은 별도 명령에서 재현할 수 있다. [로컬 뷰어](http://127.0.0.1:8000) · [저장된 검토 응답의 실행 방법](../../docs/usage.md#저장된-glb의-오프라인-변환과-비교)
 
 ## 편집본과 Java 파일
 
-`java/blocks-edited.json`은 브라우저에서 한 블록을 제거하고 저장한 6,912블록 예제다. 동봉한 데이터팩 ZIP에는 이 편집본을 Java 26.3 형식으로 내보낸 구조물 NBT가 들어 있다. 설치된 26.3의 구조물 로더로 ZIP을 읽어 모든 좌표와 재질이 편집본과 일치함을 확인했다. [데이터팩 ZIP](java/photo2craft-building.zip)
+`java/blocks-edited.json`에는 48블록 저장본에서 블록 하나를 제거하고 지붕 블록 하나의 재질을 심층암 벽돌로 바꾼 6,826블록이 들어 있다. 동봉한 데이터팩 ZIP을 설치된 Java 26.3 구조물 로더로 읽어 모든 좌표와 재질이 편집 JSON과 일치함을 확인했다. [편집 JSON](java/blocks-edited.json) · [데이터팩 ZIP](java/photo2craft-building.zip)
 
-ZIP을 Minecraft Java Edition 26.3 테스트 월드의 `datapacks` 폴더에 넣고 `/reload`를 실행한다. 이전 ZIP으로 시험했다면 수정본으로 교체한다. 빈 곳에서 `/place template photo2craft:building ~ ~ ~`로 배치한다. 수정본의 실제 게임 배치는 사용자 확인 단계다.
+ZIP을 Minecraft Java Edition 26.3 월드의 `datapacks` 폴더에 넣고 `/reload`를 실행한다. 빈 곳에서 `/place template photo2craft:building ~ ~ ~`로 배치한다. [블록 편집과 내보내기](../../docs/usage.md#웹-블록-편집)
 
 ## 출처
 

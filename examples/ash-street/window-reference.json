@@ -1,0 +1,27 @@
+{
+  "mesh_sha256": "10d55d3456e9648f048e1df3d15961c7dc75e4a19b649a309dc482a1147fcf63",
+  "extent": 64,
+  "front_yaw": 0,
+  "size": [46, 53, 64],
+  "windows": {
+    "applied": [
+      {"id": "front_upper1", "direction": "front", "wall_depth": 13, "outline_xy": [[485, 710], [521, 710], [521, 773], [485, 773]]},
+      {"id": "front_upper2", "direction": "front", "wall_depth": 13, "outline_xy": [[575, 710], [610, 710], [610, 772], [575, 772]]},
+      {"id": "front_upper3", "direction": "front", "wall_depth": 13, "outline_xy": [[670, 710], [706, 710], [706, 772], [670, 772]]},
+      {"id": "front_lower1", "direction": "front", "wall_depth": 13, "outline_xy": [[486, 841], [521, 841], [521, 901], [486, 901]]},
+      {"id": "front_lower2", "direction": "front", "wall_depth": 13, "outline_xy": [[577, 839], [610, 839], [610, 902], [577, 902]]},
+      {"id": "front_lower3", "direction": "front", "wall_depth": 13, "outline_xy": [[672, 841], [704, 841], [704, 901], [672, 901]]},
+      {"id": "right_upper1", "direction": "right", "wall_depth": 44, "outline_xy": [[447, 726], [467, 726], [467, 778], [447, 778]]},
+      {"id": "right_upper2", "direction": "right", "wall_depth": 44, "outline_xy": [[525, 728], [548, 728], [548, 781], [525, 781]]},
+      {"id": "right_upper3", "direction": "right", "wall_depth": 44, "outline_xy": [[597, 729], [615, 729], [615, 780], [597, 780]]},
+      {"id": "right_lower1", "direction": "right", "wall_depth": 44, "outline_xy": [[449, 858], [467, 858], [467, 910], [449, 910]]},
+      {"id": "right_lower2", "direction": "right", "wall_depth": 44, "outline_xy": [[525, 860], [548, 860], [548, 912], [525, 912]]},
+      {"id": "right_lower3", "direction": "right", "wall_depth": 44, "outline_xy": [[598, 858], [618, 858], [618, 912], [598, 912]]},
+      {"id": "left_upper1", "direction": "left", "wall_depth": 8, "outline_xy": [[407, 713], [433, 713], [433, 775], [407, 775]]},
+      {"id": "left_upper2", "direction": "left", "wall_depth": 8, "outline_xy": [[475, 713], [499, 713], [499, 776], [475, 776]]},
+      {"id": "left_upper3", "direction": "left", "wall_depth": 8, "outline_xy": [[541, 713], [565, 713], [565, 776], [541, 776]]},
+      {"id": "left_tower_upper1", "direction": "left", "wall_depth": 11, "outline_xy": [[636, 713], [660, 713], [660, 775], [636, 775]]},
+      {"id": "left_tower_upper2", "direction": "left", "wall_depth": 11, "outline_xy": [[694, 710], [717, 710], [717, 775], [694, 775]]}
+    ]
+  }
+}

@@ -7,7 +7,7 @@
 | Pillow 13.0.0 | 사진 처리와 비교 PNG | [Pillow](https://github.com/python-pillow/Pillow), [MIT-CMU](https://github.com/python-pillow/Pillow/blob/main/LICENSE) |
 | Pydantic 2.14.3 | 계획 구조와 관계 검증 | [Pydantic](https://github.com/pydantic/pydantic), [MIT](https://github.com/pydantic/pydantic/blob/main/LICENSE) |
 | pytest 9.2.0 | 최소 회귀 검증, 개발 의존성 | [pytest](https://github.com/pytest-dev/pytest), MIT |
-| Three.js 0.187.0 | 브라우저의 블록 3D 렌더링·OrbitControls | [공식 저장소](https://github.com/mrdoob/three.js), MIT. 원문 [LICENSE](../photo2craft/web/vendor/three/LICENSE) 동봉 |
+| Three.js 0.187.0 | 입력 GLB와 블록 3D 렌더링, GLTFLoader·OrbitControls | [공식 저장소](https://github.com/mrdoob/three.js), MIT. 원문 [LICENSE](../photo2craft/web/vendor/three/LICENSE) 동봉 |
 | Gradio Client 2.7.2 | TRELLIS.2 전처리·GLB 생성 호출과 파일 다운로드 | [Gradio Python Client](https://www.gradio.app/docs/python-client/client), Apache-2.0 |
 | Hugging Face Hub 2.4.0 | 로컬 토큰과 ZeroGPU 무료 잔량 조회 | [공식 Python 클라이언트](https://github.com/huggingface/huggingface_hub), Apache-2.0 |
 | TRELLIS.2 Space | 사진 전처리와 GLB 생성, 동봉된 Clay 이미지의 출처 | [Space 소스](https://huggingface.co/spaces/microsoft/TRELLIS.2/blob/main/app.py), [코드 라이선스 MIT](https://github.com/microsoft/TRELLIS.2/blob/main/LICENSE), [모델 카드 MIT](https://huggingface.co/microsoft/TRELLIS.2-4B) |
@@ -31,12 +31,16 @@ Clay 시점을 맞출 때 공식 TRELLIS.2 코드의 카메라 배치와 GLB 축
 |---|---|---|
 | American Gothic House | Ser Amantio di Nicolao | [원본 페이지](https://commons.wikimedia.org/wiki/File:American_Gothic_House_-_front_of_house.jpg), CC0-1.0 |
 | Rietveld-Schröderhuis | Luctor | [원본 페이지](https://commons.wikimedia.org/wiki/File:Rietveld-Schr%C3%B6derhuis.jpg), Public domain / PD-self |
+| Ash Street School · 로컬 예제 | Carol M. Highsmith | [미국 의회도서관](https://www.loc.gov/item/2017882400/). 기관 기록상 알려진 공개 제한 없음 |
 
-각 `examples/<사례>/source.json`에 URL, 변경 사항, 해시가 있다. 사진은 보존 브랜치 `codex/prototype-v0`의 축소본을 그대로 가져왔고 원본 페이지의 라이선스를 다시 확인했다. 사진과 출처 정보만 재사용했으며 이전 계획·코드·결과는 가져오지 않았다. 축소본은 최대 1280px JPEG이며 EXIF가 제거되어 있다. [CC0 설명](https://creativecommons.org/publicdomain/zero/1.0/).
+동봉한 고딕과 슈뢰더 사진의 URL, 변경 사항, 해시는 각 출처 파일에 기록했다. 두 사진은 보존 브랜치 `codex/prototype-v0`의 축소본을 사용했다. 축소본은 최대 1280px JPEG이며 EXIF를 제거했다. [고딕 GLB 예제 출처](../examples/gothic-mesh/source.json) · [고딕 계획 예제 출처](../examples/gothic/source.json) · [슈뢰더 사진 출처](../examples/schroder/source.json)
+
+Ash Street School과 신규 주택 렌더의 입력 이미지 및 생성 기록은 로컬 작업 폴더의 `.local/archive/inputs`에 있다. 신규 주택 렌더의 입력 사진은 출처와 재배포 조건이 확인되지 않아 로컬 예제로 사용한다.
 
 초기 조사 자료는 Git 이력에 있다. [과거 출처와 참고 목록](https://github.com/twy1207/Photo2Craft/blob/2760722cdd59c4be2fe0a3cd1a469eb73f9bb2ec/REFERENCES.md)
 
 ## 게임 내보내기와 동봉 예제
 
+- 웹 편집 팔레트 31종 중 추가 재질 13종의 대표 색은 설치된 Java Edition 26.3 기본 리소스 팩의 텍스처에서 RGB 채널별 중앙값을 구했다. 블록 ID와 대표 색상 수치를 비교 이미지에도 사용했다. [편집 팔레트](../photo2craft/edit_materials.py) · [Minecraft Java Edition 26.3](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3)
 - Java Edition 26.3의 데이터팩 버전, `pack.mcmeta` 형식과 블록 상태의 `id` 필드를 공식 변경 사항에서 확인했다. 설치된 26.3 JAR의 동봉 NBT를 대조하고 같은 JAR의 구조물 로더로 내보낸 ZIP을 검증했다. [26.3 변경 사항](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3) · [팩 메타데이터 형식](https://www.minecraft.net/en-us/article/minecraft-snapshot-25w31a)
 - 동봉 예제는 CC0 사진과 이 사진에서 생성한 TRELLIS.2 GLB·Clay, 저장된 외벽 판정, 변환한 블록과 Java 파일로 구성했다. [동봉 예제 출처](../examples/gothic-mesh/source.json)

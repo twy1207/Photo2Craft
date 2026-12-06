@@ -1,0 +1,10 @@
+{
+  "mesh_sha256": "10d55d3456e9648f048e1df3d15961c7dc75e4a19b649a309dc482a1147fcf63",
+  "extent": 64,
+  "front_yaw": 0,
+  "size": [46, 53, 64],
+  "details": [
+    {"id": "main_door", "kind": "door", "direction": "front", "material": "sample_glb", "depth_range": [15.9, 16.6], "outline_xy": [[325, 846], [376, 846], [376, 915], [325, 915]]},
+    {"id": "small_shrub", "kind": "foliage", "direction": "front", "material": "oak_leaves", "depth_range": [4.7, 5.9], "outline_xy": [[445, 898], [506, 898], [506, 942], [445, 942]]}
+  ]
+}

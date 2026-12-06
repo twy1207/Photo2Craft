@@ -1,0 +1,18 @@
+{
+  "mesh_sha256": "9ceef6df579a4a0d0c1c1228123d3272d5b31bd9cc58c6cf502d02f8a655b32e",
+  "extent": 48,
+  "front_yaw": 0,
+  "size": [48, 27, 35],
+  "windows": {
+    "applied": [
+      {"id": "gable", "direction": "right", "glass_depth": 38, "outline_xy": [[600, 296], [657, 222], [686, 222], [743, 296], [743, 444], [600, 444]]},
+      {"id": "front_double", "direction": "right", "glass_depth": 38, "outline_xy": [[571, 667], [771, 667], [771, 815], [571, 815]]},
+      {"id": "side_near", "direction": "back", "glass_depth": 32, "outline_xy": [[292, 593], [333, 593], [333, 815], [292, 815]]},
+      {"id": "side_far", "direction": "back", "glass_depth": 32, "outline_xy": [[562, 593], [625, 593], [625, 815], [562, 815]]},
+      {"id": "glb_front_gable", "direction": "front", "glass_depth": 15, "outline_xy": [[500, 296], [521, 222], [542, 222], [562, 296], [562, 481], [500, 481]]},
+      {"id": "glb_front_lower", "direction": "front", "glass_depth": 14, "outline_xy": [[646, 667], [708, 667], [708, 815], [646, 815]]},
+      {"id": "glb_left_gable", "direction": "left", "glass_depth": 2, "outline_xy": [[286, 259], [314, 222], [343, 222], [371, 259], [371, 481], [286, 481]]},
+      {"id": "glb_left_lower", "direction": "left", "glass_depth": 2, "outline_xy": [[257, 593], [371, 593], [371, 815], [257, 815]]}
+    ]
+  }
+}

@@ -45,4 +45,14 @@ Ash Street School과 신규 주택 렌더의 입력 이미지 및 생성 기록�
 
 - 웹 편집 팔레트 31종 중 추가 재질 13종의 대표 색은 설치된 Java Edition 26.3 기본 리소스 팩의 텍스처에서 RGB 채널별 중앙값을 구했다. 블록 ID와 대표 색상 수치를 비교 이미지에도 사용했다. [편집 팔레트](../photo2craft/edit_materials.py) · [Minecraft Java Edition 26.3](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3)
 - Java Edition 26.3의 데이터팩 버전, `pack.mcmeta` 형식과 블록 상태의 `id` 필드를 공식 변경 사항에서 확인했다. 설치된 26.3 JAR의 동봉 NBT를 대조하고 같은 JAR의 구조물 로더로 내보낸 ZIP을 검증했다. [26.3 변경 사항](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3) · [팩 메타데이터 형식](https://www.minecraft.net/en-us/article/minecraft-snapshot-25w31a)
-- 동봉 예제는 CC0 사진과 이 사진에서 생성한 TRELLIS.2 GLB·Clay, 저장된 외벽 판정, 변환한 블록과 Java 파일로 구성했다. [동봉 예제 출처](../examples/gothic-mesh/source.json)
+- 고딕 주택 예제는 CC0 사진과 이 사진에서 생성한 TRELLIS.2 GLB·Clay, 저장된 외벽 판정, 변환한 블록과 Java 파일로 구성했다. [동봉 예제 출처](../examples/gothic-mesh/source.json)
+
+### 추가 건물의 블록 결과와 데이터팩
+
+보정 결과 JSON은 각 로컬 GLB를 Photo2Craft로 변환해 얻은 블록 좌표와 재질 ID를 담고 있다. 게임 데모용 ZIP은 각 사례를 Minecraft Java Edition 26.3에 배치할 수 있도록 별도로 내보낸 결과다. 입력 이미지 출처는 위의 [사진](#사진) 항목에 정리했다.
+
+| 건물 | 저장 보정본 | 게임 데모용 데이터팩 |
+| --- | --- | --- |
+| 신규 주택 렌더 | [9,836블록 JSON](../examples/house-render/blocks.json) | [5,594블록 ZIP](../examples/house-render/java/photo2craft-house_render.zip) |
+| Ash Street School | [12,183블록 JSON](../examples/ash-street/blocks.json) | [11,607블록 ZIP](../examples/ash-street/java/photo2craft-ash_school.zip) |
+| 리트벨트 슈뢰더 주택 | [20,226블록 JSON](../examples/schroder/blocks.json) | [15,805블록 ZIP](../examples/schroder/java/photo2craft-schroder_house.zip) |

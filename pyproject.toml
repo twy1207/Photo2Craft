@@ -21,7 +21,7 @@ photo2craft = "photo2craft.cli:main"
 include = ["photo2craft*"]
 
 [tool.setuptools.package-data]
-photo2craft = ["prompt.txt", "attachment_prompt.txt", "web/*", "web/vendor/three/*"]
+photo2craft = ["prompt.txt", "attachment_prompt.txt", "web/*", "web/vendor/three/*", "web/vendor/three/loaders/*.js", "web/vendor/three/utils/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

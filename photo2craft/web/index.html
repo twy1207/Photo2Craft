@@ -3,130 +3,196 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Photo2Craft · 3D 비교</title>
+  <title>Photo2Craft · 건축 뷰어</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
   <script type="importmap">{"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/three/"}}</script>
 </head>
 <body>
   <header class="header">
-    <a class="brand" href="/" aria-label="Photo2Craft 처음으로"><span class="brand-icon" aria-hidden="true">▧</span>Photo2Craft</a>
-    <span class="badge">로컬 3D 미리보기</span>
+    <div class="header-inner">
+      <a class="brand" href="/" aria-label="Photo2Craft 처음으로"><span class="brand-mark" aria-hidden="true"></span>Photo2Craft</a>
+      <button type="button" id="open-import" class="primary"><span aria-hidden="true">＋</span> 내 사진·GLB 열기</button>
+    </div>
   </header>
   <main>
-    <div class="intro"><div><p class="eyebrow">PHOTO TO BLOCKS</p><h1>사진과 건축물 비교</h1></div><p>시점을 바꿔 형태와 비율을 살펴보세요.</p></div>
-    <section class="toolbar" aria-label="예제 선택">
-      <label for="building">건물<select id="building" disabled><option>예제 불러오는 중</option></select></label>
-      <div id="extent-control" hidden><label for="extent">최장변<select id="extent"></select></label></div>
-      <button type="button" id="convert-example" hidden>현재 크기로 변환</button>
-      <div id="variants" class="segments" role="group" aria-label="생성 결과"></div>
-      <p id="summary" class="summary" aria-live="polite"></p>
+    <section class="page-title" aria-labelledby="page-title">
+      <div><h1 id="page-title">건축 뷰어</h1><p>건물 사진과 GLB를 Minecraft 블록으로 변환하고, 보정 전후를 비교하세요.</p></div>
     </section>
-    <details class="import-panel">
-      <summary>내 사진·GLB 열기</summary>
-      <form id="convert-form">
-        <label>원본 사진 <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required></label>
-        <label>GLB <input type="file" name="mesh" accept=".glb,model/gltf-binary" required></label>
-        <label>최장변
-          <select name="extent">
-            <option value="32">32블록</option>
-            <option value="48" selected>48블록</option>
-            <option value="64">64블록</option>
-          </select>
-        </label>
-        <button type="submit">블록으로 변환</button>
-      </form>
-    </details>
-    <p id="conversion-status" role="status" hidden></p>
     <div class="workspace">
-      <section class="panel photo-panel" aria-labelledby="photo-title">
-        <div class="panel-heading">
-          <h2 id="photo-title">원본 사진</h2>
-          <span id="photo-name"></span>
-          <select id="reference" aria-label="원본 또는 Clay 시점" hidden></select>
-        </div>
-        <div class="photo-stage"><img id="photo" alt="" hidden><p id="reference-empty" hidden>함께 저장된 사진이 없습니다.</p></div>
-        <p id="credit" class="credit"></p>
-      </section>
-      <section class="panel model-panel" aria-labelledby="model-title">
-        <div class="panel-heading"><h2 id="model-title">3D 건축물</h2><span id="variant-label"></span></div>
-        <div id="stage" class="model-stage" aria-busy="true">
-          <canvas id="model" aria-label="마우스로 회전·확대하고 방향키로 이동할 수 있는 3D 건축물" tabindex="0"></canvas>
-          <canvas id="edit-slice" aria-label="드래그하여 블록 범위를 선택하는 직교 화면" hidden></canvas>
-          <div id="status" class="status" role="status"><span>3D 화면 준비 중…</span></div>
-          <span class="axis-label" aria-hidden="true">정면은 앞벽 기준</span>
-        </div>
-        <div class="view-controls" role="group" aria-label="시점 선택">
-          <button type="button" data-view="front" disabled>정면</button>
-          <button type="button" data-view="side" disabled>오른쪽</button>
-          <button type="button" data-view="back" disabled>뒷면</button>
-          <button type="button" data-view="reset" disabled>전체 보기</button>
-        </div>
-        <p class="gesture-help" id="gesture-help">드래그 회전 · 휠 확대 · 오른쪽 드래그·방향키 이동</p>
-        <div class="block-editor" id="block-editor" hidden>
-          <p id="edit-status" role="status"></p>
-          <div class="edit-actions">
-            <button type="button" id="edit-toggle" aria-pressed="false">블록 편집</button>
-            <div id="edit-options" hidden>
-              <div class="edit-row">
-                <select id="edit-mode" aria-label="편집 방향">
-                  <option value="front">앞</option>
-                  <option value="back">뒤</option>
-                  <option value="left">왼쪽</option>
-                  <option value="right">오른쪽</option>
-                  <option value="top">위</option>
-                  <option value="bottom">아래</option>
-                  <option value="area">3D 영역 선택</option>
-                  <option value="single">3D 블록 하나</option>
-                </select>
-                <select id="slice-kind" aria-label="겉면 또는 단면" hidden>
-                  <option value="surface">겉면</option>
-                  <option value="layer">단면</option>
-                </select>
-                <label id="slice-controls" hidden><span id="slice-label">깊이</span>
-                  <input type="range" id="slice-layer" min="0" max="0" value="0" aria-labelledby="slice-label">
-                  <output id="slice-value" for="slice-layer">0</output>
-                </label>
-                <button type="button" id="edit-preview-3d" hidden aria-pressed="false">3D에서 확인</button>
-              </div>
-              <div id="foundation-controls" hidden>
-                <div class="edit-row">
-                  <label>기단 Y <input type="number" id="foundation-level" min="0" value="0"></label>
-                  <label>본체 확인 Y <input type="number" id="foundation-body" min="1" value="1"></label>
-                  <label><input type="checkbox" id="foundation-foreground"> 기준면 아래 잔재·낮은 전경 제거</label>
-                </div>
-                <div class="edit-row">
-                  <button type="button" id="foundation-preview">기단 보정 미리보기</button>
-                  <button type="button" id="foundation-apply" hidden>기단 보정 적용</button>
-                  <button type="button" id="foundation-cancel" hidden>미리보기 닫기</button>
-                </div>
-              </div>
-              <div class="edit-row">
-                <button type="button" id="edit-apply">선택 제거</button>
-                <div class="material-choice">
-                  <select id="edit-material" aria-label="변경할 블록 재질"></select>
-                  <button type="button" id="edit-paint">재질 적용</button>
-                </div>
-              </div>
+      <aside class="library" aria-labelledby="library-title">
+        <div class="library-heading"><h2 id="library-title">건축물</h2><span id="library-count" hidden></span></div>
+        <div id="library-list" class="library-list"></div>
+        <p id="library-status" role="status">건축물 목록을 불러오는 중…</p>
+      </aside>
+      <div class="work-area">
+        <section class="work-header" aria-labelledby="building-title">
+          <div><h2 id="building-title">건축물 선택</h2><p id="building-info" hidden></p></div>
+          <button type="button" id="convert-example" hidden>블록 변환</button>
+          <p id="conversion-status" role="status" hidden></p>
+        </section>
+        <div class="comparison">
+          <section class="panel model-panel" aria-labelledby="model-title">
+            <div class="panel-heading model-heading">
+              <h3 id="model-title">3D 보기</h3>
+              <label id="result-run-control" hidden><span class="visually-hidden">블록 결과 종류</span><select id="result-run"></select></label>
+              <div id="variants" class="segments" role="group" aria-label="표시할 모델"></div>
             </div>
-            <button type="button" id="edit-undo" hidden>되돌리기</button>
-            <button type="button" id="edit-download" hidden>블록 JSON 저장</button>
-            <button type="button" id="edit-java">Java 데이터팩 저장</button>
-            <label id="export-ground-control" hidden><input type="checkbox" id="export-ground"> 최하단을 Y=0으로 저장</label>
+            <div id="stage" class="model-stage" aria-busy="true">
+              <canvas id="model" aria-label="마우스로 회전·확대하고 방향키로 이동할 수 있는 3D 건축물" tabindex="0"></canvas>
+              <canvas id="edit-slice" aria-label="드래그하여 블록 범위를 선택하는 직교 화면" hidden></canvas>
+              <div id="status" class="stage-status" role="status">3D 화면을 준비하는 중…</div>
+            </div>
+            <div class="model-footer">
+              <div class="view-controls" role="group" aria-label="카메라 시점">
+                <button type="button" data-view="reset" disabled>전체</button>
+                <button type="button" data-view="front" disabled>정면</button>
+                <button type="button" data-view="side" disabled>오른쪽</button>
+                <button type="button" data-view="left" disabled>왼쪽</button>
+                <button type="button" data-view="back" disabled>뒷면</button>
+              </div>
+              <p id="summary" aria-live="polite"></p>
+              <p id="gesture-help">드래그 회전 · 휠 확대 · 오른쪽 드래그 이동</p>
+            </div>
+          </section>
+          <div class="block-editor" id="block-editor" hidden>
+            <p id="edit-status" role="status"></p>
+            <div class="edit-actions">
+              <button type="button" id="edit-toggle" aria-pressed="false">블록 편집</button>
+              <div id="edit-options" hidden>
+                <div class="edit-row">
+                  <select id="edit-mode" aria-label="편집 방향">
+                    <option value="front">앞</option>
+                    <option value="back">뒤</option>
+                    <option value="left">왼쪽</option>
+                    <option value="right">오른쪽</option>
+                    <option value="top">위</option>
+                    <option value="bottom">아래</option>
+                    <option value="area">3D 영역 선택</option>
+                    <option value="single">3D 블록 하나</option>
+                  </select>
+                  <select id="slice-kind" aria-label="겉면 또는 단면" hidden>
+                    <option value="surface">겉면</option>
+                    <option value="layer">단면</option>
+                  </select>
+                  <label id="slice-controls" hidden><span id="slice-label">깊이</span>
+                    <input type="range" id="slice-layer" min="0" max="0" value="0" aria-labelledby="slice-label">
+                    <output id="slice-value" for="slice-layer">0</output>
+                  </label>
+                  <button type="button" id="edit-preview-3d" hidden aria-pressed="false">3D에서 확인</button>
+                </div>
+                <div id="foundation-controls" hidden>
+                  <div class="edit-row">
+                    <label>기단 Y <input type="number" id="foundation-level" min="0" value="0"></label>
+                    <label>본체 확인 Y <input type="number" id="foundation-body" min="1" value="1"></label>
+                    <label><input type="checkbox" id="foundation-foreground"> 기준면 아래 잔재·낮은 전경 제거</label>
+                  </div>
+                  <div class="edit-row">
+                    <button type="button" id="foundation-preview">기단 보정 미리보기</button>
+                    <button type="button" id="foundation-apply" hidden>기단 보정 적용</button>
+                    <button type="button" id="foundation-cancel" hidden>미리보기 닫기</button>
+                  </div>
+                </div>
+                <div class="edit-row">
+                  <button type="button" id="edit-apply">선택 제거</button>
+                  <div class="material-choice">
+                    <select id="edit-material" aria-label="변경할 블록 재질"></select>
+                    <button type="button" id="edit-paint">재질 적용</button>
+                  </div>
+                </div>
+                <fieldset id="brightness-controls" class="color-controls" hidden>
+                  <legend>밝기 조절</legend>
+                  <div class="edit-row">
+                    <label>적용 범위 <select id="brightness-scope">
+                      <option value="all">전체</option><option value="selection">선택 영역</option>
+                    </select></label>
+                    <label>밝기 <input type="range" id="brightness-level" min="-2" max="2" value="0"></label>
+                    <button type="button" id="brightness-apply">밝기 적용</button>
+                    <button type="button" id="brightness-cancel">미리보기 취소</button>
+                  </div>
+                  <output id="brightness-status" for="brightness-scope brightness-level"></output>
+                </fieldset>
+                <fieldset id="cleanup-controls" class="color-controls" hidden>
+                  <legend>색 통합</legend>
+                  <div class="edit-row">
+                    <label>강도 <select id="cleanup-strength">
+                      <option value="light">약하게</option><option value="normal" selected>기본</option>
+                      <option value="strong">강하게</option>
+                    </select></label>
+                    <button type="button" id="cleanup-preview">색 통합 미리보기</button>
+                    <button type="button" id="cleanup-apply">색 통합 적용</button>
+                    <button type="button" id="cleanup-cancel">미리보기 취소</button>
+                  </div>
+                  <output id="cleanup-status" for="cleanup-strength"></output>
+                </fieldset>
+                <fieldset id="size-controls" class="color-controls" hidden>
+                  <legend>크기 조절</legend>
+                  <div class="edit-row">
+                    <label for="size-extent">최장변</label>
+                    <div class="size-stepper">
+                      <input type="number" id="size-extent" step="1" aria-describedby="size-status">
+                      <div class="size-arrows">
+                        <button type="button" id="size-increase" aria-label="최장변 1블록 늘리기" aria-controls="size-extent">▲</button>
+                        <button type="button" id="size-decrease" aria-label="최장변 1블록 줄이기" aria-controls="size-extent">▼</button>
+                      </div>
+                    </div>
+                    <button type="button" id="size-analyze">새 크기 미리보기</button>
+                    <button type="button" id="size-apply">크기 적용</button>
+                    <button type="button" id="size-cancel">미리보기 취소</button>
+                  </div>
+                  <output id="size-status" for="size-extent" aria-live="polite"></output>
+                </fieldset>
+              </div>
+              <button type="button" id="edit-undo" hidden>되돌리기</button>
+              <button type="button" id="edit-download" hidden>블록 JSON 저장</button>
+              <label class="pack-name">구조물 이름 <input type="text" id="pack-name" value="building" required
+                maxlength="48" pattern="[a-z0-9_\-]+" spellcheck="false" autocomplete="off"
+                title="소문자 영문, 숫자, 밑줄, 하이픈을 사용하세요."></label>
+              <button type="button" id="edit-java" class="primary">Java 데이터팩 저장</button>
+              <label id="export-ground-control" hidden><input type="checkbox" id="export-ground"> 최하단을 Y=0으로 저장</label>
+            </div>
+            <p id="export-status" role="status" hidden></p>
           </div>
-          <p id="export-status" role="status" hidden></p>
+          <section class="panel photo-panel" aria-labelledby="photo-title">
+            <div class="panel-heading"><h3 id="photo-title">입력 사진</h3></div>
+            <figure>
+              <div class="photo-stage"><img id="photo" alt="" hidden><p id="photo-empty">건축물을 선택하세요.</p></div>
+              <figcaption id="credit" hidden></figcaption>
+            </figure>
+          </section>
         </div>
-      </section>
+        <details id="review" class="review" hidden>
+          <summary>변환 기록</summary>
+          <ul id="notes"></ul>
+        </details>
+      </div>
     </div>
-    <section class="notes" aria-labelledby="notes-title"><h2 id="notes-title">결과 확인</h2><p>일부 특징이 생략되거나 단순화된 실험 결과입니다. 단색 블록이며 유리는 불투명하게 표시합니다.</p><ul id="notes"></ul></section>
-    <noscript>3D 화면을 사용하려면 브라우저의 JavaScript를 켜 주세요.</noscript>
+    <noscript>뷰어를 사용하려면 브라우저에서 JavaScript를 켜 주세요.</noscript>
   </main>
-  <script type="module">
-    import('/app.js').catch(() => {
-      const status = document.getElementById('status');
-      status.className = 'status error';
-      status.textContent = '3D 화면을 불러오지 못했습니다. 서버 실행 상태와 브라우저의 WebGL 지원을 확인해 주세요.';
-    });
-  </script>
+  <dialog id="import-dialog" class="work-dialog" aria-labelledby="import-title" aria-describedby="import-instructions">
+    <div class="dialog-heading"><h2 id="import-title">내 사진·GLB 열기</h2><button type="button" id="close-import" aria-label="닫기">✕</button></div>
+    <form id="convert-form">
+      <div class="import-guide">
+        <p id="import-instructions">건물 사진과 그 사진에서 미리 생성한 GLB를 함께 선택하세요.</p>
+        <p>12월 2일 업데이트 이후 공식 TRELLIS.2 API의 GLB 생성 요청이 무료 ZeroGPU 한도를 초과했습니다.</p>
+      </div>
+      <label>건물 사진<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required></label>
+      <label>미리 생성한 GLB (.glb)<input type="file" name="mesh" accept=".glb,model/gltf-binary" required></label>
+      <label>최장변
+        <select name="extent"><option value="32">32블록</option><option value="48" selected>48블록</option><option value="64">64블록</option></select>
+      </label>
+      <p>두 파일의 합계는 48MB까지 지원합니다.</p>
+      <button type="submit" class="primary">블록으로 변환</button>
+    </form>
+  </dialog>
+  <dialog id="conversion-dialog" class="work-dialog" aria-labelledby="conversion-title" aria-describedby="conversion-message">
+    <div class="dialog-heading"><h2 id="conversion-title">블록 변환</h2></div>
+    <div class="conversion-feedback">
+      <p id="conversion-message" role="status"></p>
+      <progress id="conversion-progress" aria-label="블록 변환 진행 중"></progress>
+      <button type="button" id="conversion-close" autofocus>닫기</button>
+    </div>
+  </dialog>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

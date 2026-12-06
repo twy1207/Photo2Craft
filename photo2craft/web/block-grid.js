@@ -85,3 +85,18 @@ export function foundationChanges(blocks, area, level, bodyHeight, includeLowFor
   }
   return { changes, supported, filled, trimmed, foreground, level };
 }
+export function brightnessChanges(blocks, keys, groups, level) {
+  const alternatives = new Map();
+  for (const group of groups) {
+    group.forEach((material, index) => {
+      const adjusted = Math.max(0, Math.min(group.length - 1, index + level));
+      if (adjusted !== index) alternatives.set(material, group[adjusted]);
+    });
+  }
+  const changes = new Map();
+  for (const key of keys) {
+    const material = alternatives.get(blocks.get(key)?.[3]);
+    if (material) changes.set(key, material);
+  }
+  return changes;
+}

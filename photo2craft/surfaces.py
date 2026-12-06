@@ -4,27 +4,24 @@ from collections import deque
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
-from .topology import keeps_connections
+from .topology import components, keeps_connections, trim_connected
 
 
-def axis_depths(triangles, shape, axis):
-    """Intersect rays through grid-cell centers with the mesh, from both sides."""
-    lateral = [i for i in range(3) if i != axis]
-    dimensions = shape[lateral]
+def orthographic_hits(triangles, dimensions, lateral, axis):
+    """Yield mesh intersections at pixel centers with their source triangle and barycentric weights."""
     xy = triangles[:, :, lateral]
     edge_u, edge_v = xy[:, 1] - xy[:, 0], xy[:, 2] - xy[:, 0]
     determinant = edge_u[:, 0] * edge_v[:, 1] - edge_u[:, 1] * edge_v[:, 0]
     lower = np.maximum(0, np.ceil(xy.min(axis=1) - .5 - 1e-8).astype(int))
     upper = np.minimum(dimensions - 1, np.floor(xy.max(axis=1) - .5 + 1e-8).astype(int))
     valid = (np.abs(determinant) > 1e-8) & np.all(upper >= lower, axis=1)
+    face_ids = np.flatnonzero(valid)
     xy, edge_u, edge_v, determinant = xy[valid], edge_u[valid], edge_v[valid], determinant[valid]
     height = triangles[valid, :, axis]
     lower, upper = lower[valid], upper[valid]
     width = upper[:, 1] - lower[:, 1] + 1
     counts = (upper[:, 0] - lower[:, 0] + 1) * width
     offsets = np.concatenate(([0], np.cumsum(counts)))
-    nearest = np.full(tuple(dimensions), np.inf)
-    furthest = np.full(tuple(dimensions), -np.inf)
     first = 0
     while first < len(counts):
         stop = np.searchsorted(offsets, offsets[first] + 65_536, side="right") - 1
@@ -36,12 +33,24 @@ def axis_depths(triangles, shape, axis):
         u = (dx * edge_v[indices, 1] - dy * edge_v[indices, 0]) / determinant[indices]
         v = (edge_u[indices, 0] * dy - edge_u[indices, 1] * dx) / determinant[indices]
         hit = (u >= -1e-8) & (v >= -1e-8) & (u + v <= 1 + 1e-8)
-        z0, z1, z2 = height[indices[hit]].T
-        depth = z0 + u[hit] * (z1 - z0) + v[hit] * (z2 - z0)
-        xy_indices = tuple(cells[hit].T)
+        selected = indices[hit]
+        u, v = u[hit], v[hit]
+        z0, z1, z2 = height[selected].T
+        depth = z0 + u * (z1 - z0) + v * (z2 - z0)
+        yield cells[hit], depth, face_ids[selected], u, v
+        first = stop
+
+
+def axis_depths(triangles, shape, axis):
+    """Intersect rays through grid-cell centers with the mesh, from both sides."""
+    lateral = [i for i in range(3) if i != axis]
+    dimensions = shape[lateral]
+    nearest = np.full(tuple(dimensions), np.inf)
+    furthest = np.full(tuple(dimensions), -np.inf)
+    for cells, depth, *_ in orthographic_hits(triangles, dimensions, lateral, axis):
+        xy_indices = tuple(cells.T)
         np.minimum.at(nearest, xy_indices, depth)
         np.maximum.at(furthest, xy_indices, depth)
-        first = stop
     return nearest, furthest
 
 
@@ -55,6 +64,21 @@ def exposed_levels(occupied, axis, side):
     columns = np.moveaxis(occupied, axis, -1)
     levels = columns.shape[-1] - 1 - columns[..., ::-1].argmax(-1) if side else columns.argmax(-1)
     return np.where(columns.any(axis=-1), levels, -1)
+
+
+def hollow_interior(occupied, depths, protected):
+    """Remove occluded cells inside both the GLB and the finished block shell."""
+    cells = np.argwhere(occupied & ~protected)
+    inside = np.ones(len(cells), dtype=bool)
+    for axis, (near, far) in depths.items():
+        rays = tuple(cells[:, dim] for dim in range(3) if dim != axis)
+        layers = cells[:, axis]
+        first = exposed_levels(occupied, axis, 0)[rays]
+        last = exposed_levels(occupied, axis, 1)[rays]
+        inside &= (first < layers) & (layers < last)
+        # Leave clearance from the measured wall, floor, and roof surfaces.
+        inside &= (near[rays] + .65 < layers + .5) & (layers + .5 < far[rays] - .65)
+    return trim_connected(occupied, cells[inside]) if inside.any() else occupied
 
 
 def level_neighbors(depth, direction):
@@ -321,6 +345,15 @@ def bridge_footing_profile(profile):
     return bridged
 
 
+def stepped_wall_base(base):
+    delta = np.diff(base)
+    changes = delta[delta != 0]
+    if len(changes) < 2 or np.any(np.abs(changes) != 1) or np.any(changes != changes[0]):
+        return False
+    plateaus = np.split(base, np.flatnonzero(delta) + 1)
+    return len(base) >= 12 and all(len(plateau) >= 3 for plateau in plateaus)
+
+
 def fill_wall_footings(occupied, depth, *, contact=None, excluded=None):
     """Fill short gaps below a wall with a supported, locally level base."""
     height = occupied.shape[1]
@@ -339,6 +372,12 @@ def fill_wall_footings(occupied, depth, *, contact=None, excluded=None):
         protected |= slab & (neighborhood.sum(axis=(-1, -2)) >= 8)
 
     fill_level = np.full(bottom.shape, -1)
+    runs = []
+    main = np.zeros_like(occupied)
+    component = max(components(occupied), key=len, default=())
+    if component:
+        main[tuple(np.asarray(sorted(component)).T)] = True
+    main_wall = wall & ((main & wall_run).sum(axis=1) >= 3)
     for axis in (0, 1):
         profile = np.min(np.where(contact >= 0, contact, height), axis=axis)
         bridged = bridge_footing_profile(profile)
@@ -362,6 +401,17 @@ def fill_wall_footings(occupied, depth, *, contact=None, excluded=None):
                 gap = (base > target) & (base <= target + 2 + spans) & (spans | ~preserve[trace, run])
                 key = trace[gap], run[gap]
                 destination[key] = np.maximum(destination[key], target[gap])
+                run_key = (trace, run) if axis == 0 else (run, trace)
+                if main_wall[run_key].all():
+                    runs.append((axis, run_key, base, level))
+
+    sloping = [(axis, coords, base) for axis, coords, base, _ in runs if stepped_wall_base(base)]
+    if len({axis for axis, _, _ in sloping}) == 2:
+        ground = min(level for _, _, _, level in runs)
+        for _, coords, base in sloping:
+            eligible = (base > ground) & (base <= ground + 3) & ~protected[coords]
+            target = tuple(i[eligible] for i in coords)
+            fill_level[target] = ground
     fill = ((fill_level[:, None, :] >= 0) & (layers >= fill_level[:, None, :])
             & (layers < bottom[:, None, :]))
     if excluded is not None:
@@ -398,14 +448,14 @@ def move_boundary(occupied, axis, side, centers, targets, *, excluded=None):
     projected[tuple(centers.T)] = updated
 
 
-def regularize_surfaces(occupied, depths, *, contact=None, excluded=None):
+def regularize_surfaces(occupied, depths, *, contact=None, excluded=None, protected_air=None):
     """Polish floor, roof, and walls independently so risky changes can be skipped."""
     result = occupied
     shape = np.array(occupied.shape)
     stages = {
-        "floor": [],
         "roof": [(1, 1)],
         "walls": [(0, 0), (0, 1), (2, 0), (2, 1)],
+        "floor": [],
     }
     diagnostics = {}
     steps = surface_steps(result, depths)
@@ -414,7 +464,10 @@ def regularize_surfaces(occupied, depths, *, contact=None, excluded=None):
         for axis, side in sides:
             align_boundary(candidate, depths[axis][side], axis, side, shape, excluded=excluded)
         if category == "floor":
-            candidate = fill_wall_footings(candidate, depths[1][0], contact=contact, excluded=excluded)
+            blocked = excluded
+            if protected_air is not None:
+                blocked = protected_air if blocked is None else blocked | protected_air
+            candidate = fill_wall_footings(candidate, depths[1][0], contact=contact, excluded=blocked)
         if np.array_equal(candidate, result) or not keeps_connections(result, candidate):
             continue
         new_steps = surface_steps(candidate, depths)

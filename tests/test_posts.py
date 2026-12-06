@@ -57,3 +57,52 @@ def test_row_can_run_across_the_grid_at_an_angle():
     draft, points, faces = arcade(skew=1)
     _, report = straighten_posts(draft, draft, points, faces)
     assert [post['column'] for post in report['applied']] == [[4, 4], [10, 5], [16, 6]]
+
+
+def test_post_material_is_unified_only_on_the_measured_shaft():
+    np = pytest.importorskip('numpy')
+    from photo2craft.part_materials import paint_posts
+    from photo2craft.posts import measured_posts
+
+    draft, points, faces = arcade(cap=True)
+    colors = np.full(draft.shape, 'white_concrete', dtype='U22')
+    colors[4, 4, 4] = 'light_gray_concrete'
+    colors[4, 2, 4] = 'stone_bricks'
+    indices = np.flatnonzero(draft)
+    rgb = np.full((len(indices), 3), 198, dtype=np.uint8)
+    mask = np.zeros_like(draft)
+
+    posts = list(measured_posts(draft, points, faces))
+    changed = paint_posts(posts, [], draft, (indices, rgb), colors, mask)
+
+    assert changed == 1
+    assert colors[4, 4, 4] == 'white_concrete'
+    assert colors[4, 2, 4] == 'stone_bricks'
+
+
+def test_matching_post_row_shares_color_from_the_shaft_centers():
+    np = pytest.importorskip('numpy')
+    from PIL import Image
+    from photo2craft.orthographic import CELL_PIXELS
+    from photo2craft.part_materials import paint_posts
+    from photo2craft.posts import measured_posts, repeated_post_rows, thin_post_rows
+
+    draft, points, faces = arcade(cap=True)
+    posts = list(measured_posts(draft, points, faces))
+    rows = repeated_post_rows(posts)
+    occupied, report = thin_post_rows(draft, rows)
+    assert len(report['applied']) == 3
+
+    colors = np.full(draft.shape, 'stone_bricks', dtype='U22')
+    indices = np.flatnonzero(draft)
+    sampled = indices, np.full((len(indices), 3), 138, dtype=np.uint8)
+    image = Image.new('RGB', (draft.shape[0] * CELL_PIXELS, draft.shape[1] * CELL_PIXELS), (233, 233, 233))
+    projections = {'front': (image, np.ones((image.height, image.width), dtype=bool))}
+    protected = np.zeros_like(draft)
+
+    paint_posts(posts, rows, occupied, sampled, colors, protected, projections=projections)
+
+    for post in posts:
+        x, z = post.column
+        assert (colors[x, 3:9, z] == 'white_concrete').all()
+    assert colors[4, 2, 4] == 'stone_bricks'

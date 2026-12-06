@@ -6,10 +6,11 @@ import numpy as np
 from PIL import Image, ImageColor
 
 from .compile import COLORS
-from .surfaces import exposed_levels
+from .surfaces import exposed_levels, orthographic_hits
 
 Direction = Literal['front', 'right', 'back', 'left', 'top', 'bottom']
 CELL_PIXELS = 12
+BACKGROUND_RGB = (24, 36, 48)
 
 
 @dataclass(frozen=True)
@@ -77,10 +78,60 @@ FACES = {
 FACADES = tuple(name for name, face in FACES.items() if face.axis != 1)
 
 
+def mesh_texture_image(model, positions, shape, face, *, include_opacity=False):
+    """Sample the visible GLB texture on the same axes as the block grid."""
+    from trimesh.visual.color import uv_to_color
+
+    material = getattr(model.visual, 'material', None)
+    texture = getattr(material, 'baseColorTexture', None)
+    uv = getattr(model.visual, 'uv', None)
+    if texture is None or uv is None or not np.isfinite(uv).all():
+        return None
+
+    lateral = [face.up, face.across]
+    size = shape[lateral] * CELL_PIXELS
+    points = positions.copy()
+    points[:, lateral] *= CELL_PIXELS
+    for axis, limit, reverse in zip(lateral, size, (face.reverse_up, face.reverse_across)):
+        if reverse:
+            points[:, axis] = limit - points[:, axis]
+
+    triangles = points[model.faces]
+    texcoords = uv[model.faces]
+    depths = np.full(int(np.prod(size)), np.inf)
+    samples = np.zeros((len(depths), 2))
+    for cells, depth, faces, u, v in orthographic_hits(triangles, size, lateral, face.axis):
+        distance = -depth if face.high else depth
+        keys = cells[:, 0] * size[1] + cells[:, 1]
+        order = np.lexsort((distance, keys))
+        _, first = np.unique(keys[order], return_index=True)
+        selected = order[first]
+        selected = selected[distance[selected] < depths[keys[selected]]]
+        coordinates = texcoords[faces[selected]]
+        depths[keys[selected]] = distance[selected]
+        samples[keys[selected]] = (coordinates[:, 0] + u[selected, None] * (coordinates[:, 1] - coordinates[:, 0])
+                                   + v[selected, None] * (coordinates[:, 2] - coordinates[:, 0]))
+
+    visible = np.flatnonzero(np.isfinite(depths))
+    pixels = np.full((len(depths), 3), BACKGROUND_RGB, dtype=np.uint8)
+    texels = uv_to_color(samples[visible], texture)
+    factor = getattr(material, 'baseColorFactor', None)
+    if factor is not None:
+        texels = np.rint(texels * (factor / 255)).astype(np.uint8)
+    opaque = texels[:, 3] >= 128
+    pixels[visible[opaque]] = texels[opaque, :3]
+    image = Image.fromarray(pixels.reshape((*size, 3)))
+    if include_opacity:
+        mask = np.zeros(len(depths), dtype=bool)
+        mask[visible] = opaque
+        return image, mask.reshape(size)
+    return image
+
+
 def depth_image(depth, face, shape):
     values = face.screen(depth)
     finite = np.isfinite(values)
-    rgb = np.full(values.shape + (3,), (24, 36, 48), dtype=np.uint8)
+    rgb = np.full(values.shape + (3,), BACKGROUND_RGB, dtype=np.uint8)
     distance = shape[face.axis] - values[finite] if face.high else values[finite]
     light = np.rint(230 - 136 * np.clip(distance / shape[face.axis], 0, 1)).astype(np.uint8)
     rgb[finite] = light[:, None]
@@ -89,7 +140,7 @@ def depth_image(depth, face, shape):
 
 def blocks_image(occupied, materials, face):
     levels = face.visible_levels(occupied)
-    rgb = np.full(levels.shape + (3,), (24, 36, 48), dtype=np.uint8)
+    rgb = np.full(levels.shape + (3,), BACKGROUND_RGB, dtype=np.uint8)
     rows, cols = np.nonzero(levels >= 0)
     if len(rows):
         cells = face.cells(rows, cols, levels[rows, cols], occupied.shape)

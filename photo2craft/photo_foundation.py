@@ -14,6 +14,7 @@ from .orthographic import FACES, blocks_image
 from .orthographic_review import JOB_FORMAT, check_inputs, hash_file, read_json
 from .surface_review import draft_materials, load_grid, write_json
 from .surfaces import exposed_levels
+from .textures import MATERIAL_DTYPE
 from .topology import components
 from .wall_atlas import detect_walls
 from .wall_registration import Pose, camera_space, image_polygon, load_photo_structure
@@ -176,7 +177,7 @@ def ground_materials(directory, block_result, occupied, grid, alignment_inputs):
     if block_result is None:
         materials = draft_materials(directory / 'model.glb', grid)
         if materials is None:
-            materials = np.full(occupied.shape, 'white_concrete', dtype='<U19')
+            materials = np.full(occupied.shape, 'white_concrete', dtype=MATERIAL_DTYPE)
         return materials, [], {}
     source = read_json(block_result / 'mesh-review.json')
     if (any(source.get(key) != alignment_inputs[key] for key in ('mesh_sha256', 'extent', 'front_yaw'))
@@ -186,7 +187,7 @@ def ground_materials(directory, block_result, occupied, grid, alignment_inputs):
     if len(saved) != int(occupied.sum()) or any(any(c >= n for c, n in zip(point, occupied.shape))
                                                 or not occupied[point] for point in saved):
         raise ValueError('원래 격자의 블록을 유지한 창 보정 결과를 지정해 주세요.')
-    materials = np.full(occupied.shape, 'white_concrete', dtype='<U19')
+    materials = np.full(occupied.shape, 'white_concrete', dtype=MATERIAL_DTYPE)
     for point, material in saved.items():
         materials[point] = material.removeprefix('minecraft:')
     features_file = block_result / 'photo-features.json'

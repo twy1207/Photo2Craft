@@ -262,13 +262,18 @@ def checked_feature_shape(feature, mapped):
     return np.clip(mapped, 0, 1)
 
 
-def cell_mask(mapped, shape):
+def outline_pixel_mask(mapped, shape):
     height, width = shape
     size = (width * CELL_PIXELS, height * CELL_PIXELS)
     image = Image.new('1', size)
     points = np.rint(mapped * (np.array(size) - 1)).astype(int)
     ImageDraw.Draw(image).polygon([tuple(point) for point in points], fill=1)
-    samples = np.asarray(image).reshape(height, CELL_PIXELS, width, CELL_PIXELS)
+    return np.asarray(image)
+
+
+def cell_mask(mapped, shape):
+    height, width = shape
+    samples = outline_pixel_mask(mapped, shape).reshape(height, CELL_PIXELS, width, CELL_PIXELS)
     return samples.mean(axis=(1, 3)) >= .28
 
 

@@ -1,6 +1,7 @@
 """Recover narrow, repeated vertical supports from a voxelized mesh."""
 
 from dataclasses import dataclass
+from itertools import combinations
 
 import numpy as np
 
@@ -14,9 +15,10 @@ class Post:
     center: np.ndarray
     column: tuple[int, int]
     excess: np.ndarray
+    shaft: np.ndarray
 
 
-def compact_runs(draft):
+def compact_runs(draft, *, minimum=5):
     """Find stacked small cross-sections with at least one common column."""
     labels = np.zeros(draft.shape, dtype=int)
     sections = [None]
@@ -33,10 +35,10 @@ def compact_runs(draft):
 
     runs = {}
     small = labels > 0
-    for x, z in np.argwhere(small.sum(axis=1) >= 5):
+    for x, z in np.argwhere(small.sum(axis=1) >= minimum):
         edges = np.flatnonzero(np.diff(small[x, :, z]))
         for first, last in edges.reshape(-1, 2) + 1:
-            if last - first >= 5 and draft[x, first - 1, z] and draft[x, last, z]:
+            if last - first >= minimum and draft[x, first - 1, z] and draft[x, last, z]:
                 key = (int(first), tuple(labels[x, first:last, z]))
                 runs.setdefault(key, []).append((x, z))
     for (first, track), anchors in runs.items():
@@ -57,7 +59,7 @@ def cross_section(triangles, y, low, high):
     return (low + high) / 2, float((high - low).max())
 
 
-def measure_post(bottom, sections, anchors, triangles, mesh_low, mesh_high):
+def measure_post(bottom, sections, anchors, triangles, mesh_low, mesh_high, *, width=1., drift=.5):
     top = bottom + len(sections)
     footprint = np.concatenate(sections)
     low, high = footprint.min(axis=0), footprint.max(axis=0) + 1
@@ -65,10 +67,10 @@ def measure_post(bottom, sections, anchors, triangles, mesh_low, mesh_high):
     near = triangles[((mesh_high >= lower) & (mesh_low <= upper)).all(axis=1)]
     samples = [cross_section(near, y + .5, low, high) for y in range(bottom, top)]
     interior = samples[1:-1]
-    if any(sample is None or sample[1] > 1 for sample in interior):
+    if any(sample is None or sample[1] > width for sample in interior):
         return None
-    narrow = np.array([sample[0] for sample in samples if sample is not None and sample[1] <= 1])
-    if np.linalg.norm(narrow[:, None] - narrow, axis=-1).max() > .5:
+    narrow = np.array([sample[0] for sample in samples if sample is not None and sample[1] <= width])
+    if np.linalg.norm(narrow[:, None] - narrow, axis=-1).max() > drift:
         return None
     center = np.median([sample[0] for sample in interior], axis=0)
     offsets = anchors + .5 - center
@@ -77,45 +79,71 @@ def measure_post(bottom, sections, anchors, triangles, mesh_low, mesh_high):
         return None
     axis = anchors[valid][np.linalg.norm(offsets[valid], axis=1).argmin()]
 
-    excess = []
+    shaft = []
     for y, (points, sample) in enumerate(zip(sections, samples), bottom):
         # Wider ends may be real caps or bases. Keep them at their measured size.
-        if sample is None or sample[1] > 1 or np.linalg.norm(sample[0] - center) > .5:
+        if sample is None or sample[1] > width or np.linalg.norm(sample[0] - center) > drift:
             continue
-        x, z = points[(points != axis).any(axis=1)].T
-        excess.extend(zip(x, np.full(len(x), y, dtype=int), z))
-    return Post(bottom, top, center, tuple(map(int, axis)), np.array(excess, dtype=int).reshape(-1, 3))
+        x, z = points.T
+        shaft.extend(zip(x, np.full(len(x), y, dtype=int), z))
+    shaft = np.array(shaft, dtype=int).reshape(-1, 3)
+    excess = shaft[(shaft[:, [0, 2]] != axis).any(axis=1)]
+    return Post(bottom, top, center, tuple(map(int, axis)), excess, shaft)
 
 
-def in_repeated_row(post, posts):
-    peers = [other.center for other in posts if other is not post
-             and abs(post.bottom - other.bottom) <= 1 and abs(post.top - other.top) <= 1]
-    if len(peers) < 2:
-        return False
-    offsets = np.asarray(peers) - post.center
-    distances = np.linalg.norm(offsets, axis=1)
-    # A third post must be near the same line. The façade may be rotated in the grid.
-    for line, distance in zip(offsets, distances):
-        if distance < 2:
+def measured_posts(draft, positions, faces, *, extent=48):
+    triangles = positions[faces]
+    low, high = triangles.min(axis=1), triangles.max(axis=1)
+    scale = extent / 48
+    width = np.clip(scale, 1., 1.33)
+    drift = max(.5, .5 * scale)
+    for bottom, sections, anchors in compact_runs(draft, minimum=max(4, round(5 * scale))):
+        if (post := measure_post(bottom, sections, anchors, triangles, low, high, width=width, drift=drift)) is not None:
+            yield post
+
+
+def repeated_post_rows(posts):
+    """Find disjoint rows of at least three narrow supports at similar heights."""
+    if len(posts) < 3:
+        return []
+    centers = np.array([post.center for post in posts])
+    heights = np.array([(post.bottom, post.top) for post in posts])
+    candidates = set()
+    for first, second in combinations(range(len(posts)), 2):
+        offset = centers - centers[first]
+        line = offset[second]
+        length = np.linalg.norm(line)
+        if length < 2 or np.any(np.abs(heights[first] - heights[second]) > 1):
             continue
-        perpendicular = np.abs(offsets @ [-line[1], line[0]]) / distance
-        separate = np.linalg.norm(offsets - line, axis=1) >= 2
-        if np.any((perpendicular <= .5) & separate & (distances >= 2)):
-            return True
-    return False
+        side = np.abs(offset @ [-line[1], line[0]]) / length
+        height = np.maximum(heights[first], heights[second]) - 1
+        limit = np.minimum(heights[first], heights[second]) + 1
+        similar = ((height <= heights) & (heights <= limit)).all(axis=1)
+        indices = np.flatnonzero((side <= .5) & similar)
+        if len(indices) >= 3 and np.ptp(heights[indices], axis=0).max() <= 1:
+            along = np.sort(offset[indices] @ (line / length))
+            if np.all(np.diff(along) >= 2):
+                candidates.add(tuple(indices.tolist()))
+    rows = []
+    used = set()
+    for indices in sorted(candidates, key=lambda row: (-len(row), row)):
+        if used.isdisjoint(indices):
+            rows.append(tuple(posts[index] for index in indices))
+            used.update(indices)
+    return rows
 
 
 def straighten_posts(occupied, draft, positions, faces, *, protected=None):
     """Thin only mesh-backed posts that repeat along an axis and retain both attachments."""
-    triangles = positions[faces]
-    mesh_low, mesh_high = triangles.min(axis=1), triangles.max(axis=1)
-    posts = [post for bottom, sections, anchors in compact_runs(draft)
-             if (post := measure_post(bottom, sections, anchors, triangles, mesh_low, mesh_high)) is not None]
+    rows = repeated_post_rows(list(measured_posts(draft, positions, faces)))
+    return thin_post_rows(occupied, rows, protected=protected)
 
+
+def thin_post_rows(occupied, rows, *, protected=None):
     candidate = occupied.copy()
     applied = []
-    for post in posts:
-        if not len(post.excess) or not in_repeated_row(post, posts):
+    for post in (post for row in rows for post in row):
+        if not len(post.excess):
             continue
         x, z = post.column
         if not occupied[x, post.bottom - 1:post.top + 1, z].all():

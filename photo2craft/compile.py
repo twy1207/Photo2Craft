@@ -6,6 +6,8 @@ from math import floor
 from .model import Plan
 
 Point = tuple[int, int, int]
+DETAIL_COLORS = {"stone": "#7f7f7f", "polished_andesite": "#868887", "polished_deepslate": "#4b4c4f",
+                 "light_blue_terracotta": "#716d87", "oak_leaves": "#354225"}
 COLORS = {
     "white_concrete": "#e6e2d5", "light_gray_concrete": "#a8aaa2",
     "gray_concrete": "#696c70", "black_concrete": "#24282c",
@@ -13,6 +15,7 @@ COLORS = {
     "bricks": "#985b46", "stone_bricks": "#848984", "sandstone": "#dac796",
     "oak_planks": "#b38e58", "dark_oak_planks": "#58432d",
     "deepslate_tiles": "#3b4149", "glass": "#6f9aa5",
+    **DETAIL_COLORS,
 }
 
 

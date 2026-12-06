@@ -4,25 +4,34 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image, ImageCms, ImageColor
 
-from .compile import COLORS
+from .compile import COLORS, DETAIL_COLORS
 from .mesh import triangle_hits
 from .topology import components
 
-PALETTE = tuple(name for name in COLORS if name != 'glass')
+PALETTE = tuple(name for name in COLORS if name != 'glass' and name not in DETAIL_COLORS)
+MATERIAL_DTYPE = f'U{max(map(len, COLORS))}'
 
 
-def match_colors(samples):
-    reference = np.array([ImageColor.getrgb(COLORS[name]) for name in PALETTE], dtype=np.uint8)
+def lab_colors(samples, *, materials=PALETTE):
+    reference = np.array([ImageColor.getrgb(COLORS[name]) for name in materials], dtype=np.uint8)
     rgb = Image.fromarray(np.concatenate((reference, samples))[None, :, :])
     encoded = np.asarray(ImageCms.profileToProfile(rgb, ImageCms.createProfile('sRGB'),
                                                    ImageCms.createProfile('LAB'), outputMode='LAB'))[0]
     # Pillow stores the two signed chroma channels in unsigned bytes.
     lab = np.column_stack((encoded[:, 0] * (100 / 255), encoded[:, 1:].view(np.int8)))
-    distances = ((lab[len(PALETTE):, None] - lab[None, :len(PALETTE)]) ** 2).sum(axis=2)
-    return np.asarray(PALETTE)[distances.argmin(axis=1)]
+    return lab[:len(materials)], lab[len(materials):]
 
 
-def texture_materials(mesh, positions, shape):
+def match_lab(palette, samples, *, materials=PALETTE):
+    distances = ((samples[:, None] - palette[None, :]) ** 2).sum(axis=2)
+    return np.asarray(materials)[distances.argmin(axis=1)]
+
+
+def match_colors(samples):
+    return match_lab(*lab_colors(samples))
+
+
+def sample_texture(mesh, positions, shape):
     from trimesh.triangles import closest_point, points_to_barycentric
     from trimesh.visual.color import uv_to_color
 
@@ -54,15 +63,26 @@ def texture_materials(mesh, positions, shape):
             coordinates[keys[best]] = texels
 
     sampled = np.isfinite(distance) & np.isfinite(coordinates).all(axis=1)
-    materials = np.full(len(distance), 'white_concrete', dtype='<U19')
     texels = uv_to_color(coordinates[sampled], texture)
     factor = getattr(material, 'baseColorFactor', None)
     if factor is not None:
         texels = np.rint(texels * (factor / 255)).astype(np.uint8)
-    indices = np.flatnonzero(sampled)[texels[:, 3] >= 128]
-    if len(indices):
-        materials[indices] = match_colors(texels[texels[:, 3] >= 128, :3])
-    return materials.reshape(tuple(shape))
+    opaque = texels[:, 3] >= 128
+    return np.flatnonzero(sampled)[opaque], texels[opaque, :3]
+
+
+def material_grid(shape, indices, names):
+    materials = np.full(shape, 'white_concrete', dtype=MATERIAL_DTYPE)
+    materials.flat[indices] = names
+    return materials
+
+
+def texture_materials(mesh, positions, shape):
+    sampled = sample_texture(mesh, positions, shape)
+    if sampled is None:
+        return None
+    indices, rgb = sampled
+    return material_grid(shape, indices, match_colors(rgb))
 
 
 @dataclass(frozen=True)

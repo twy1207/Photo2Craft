@@ -82,6 +82,16 @@ def main():
     edges.add_argument('--select', type=int, nargs='+', default=(), help='apply these candidate numbers')
     edges.add_argument('--from-scan', type=Path, help='edge-candidates.json from the same reviewed input')
     edges.add_argument('--view', type=int, choices=range(8), action='append', help='Clay comparison view, repeatable')
+    outline = sub.add_parser('review-outline', help='compare supported GLB corners and ridges against a saved block result')
+    outline.add_argument('directory', type=Path)
+    outline.add_argument('--mesh', type=Path, required=True, help='the GLB used in the saved result')
+    outline.add_argument('--out', type=Path, required=True)
+    components = sub.add_parser('review-components', help='inspect and compare selected detached GLB block groups')
+    components.add_argument('directory', type=Path)
+    components.add_argument('--mesh', type=Path, required=True, help='the GLB used in the saved result')
+    components.add_argument('--out', type=Path, required=True)
+    components.add_argument('--select', type=int, nargs='+', default=(), help='remove these reviewed group numbers')
+    components.add_argument('--from-scan', type=Path, help='component-scan.json from the same block result')
     v = sub.add_parser('voxelize', help='turn a GLB into blocks and compare with optional Clay views')
     v.add_argument('mesh', type=Path)
     v.add_argument('--out', type=Path, required=True)
@@ -91,6 +101,8 @@ def main():
     v.add_argument('--front-yaw', type=float, default=0)
     v.add_argument('--straighten-posts', action='store_true', help='thin repeated near-vertical mesh posts')
     v.add_argument('--floor-plan', type=Path, help='fill reviewed floor regions from a JSON file')
+    v.add_argument('--detail-reference', type=Path, help='apply door and foliage contours reviewed against the same GLB')
+    v.add_argument('--wall-reference', type=Path, help='match reviewed shadowed and lit walls from the same GLB')
     prepare = sub.add_parser('prepare-mesh-review', help='save references for block correction')
     prepare.add_argument('mesh', type=Path)
     prepare.add_argument('--photo', required=True, type=Path)
@@ -119,6 +131,13 @@ def main():
     project.add_argument('--alignment', type=Path, required=True, help='wall-alignment.json from align-mesh-photo')
     project.add_argument('--photo-features', type=Path, help='reuse original-photo window outlines offline')
     project.add_argument('--out', type=Path, required=True)
+    glb_windows = sub.add_parser('glb-windows', help='review GLB texture outlines and build recessed window openings')
+    glb_windows.add_argument('mesh', type=Path)
+    glb_windows.add_argument('--windows', type=Path, help='apply outlines from a saved GLB window plan')
+    glb_windows.add_argument('--photo', type=Path, help='original image to display beside the model')
+    glb_windows.add_argument('--extent', type=int, default=48)
+    glb_windows.add_argument('--front-yaw', type=float, default=0)
+    glb_windows.add_argument('--out', type=Path, required=True)
     foundation = sub.add_parser('level-mesh-foundation', help='level the photo-confirmed building footing')
     foundation.add_argument('directory', type=Path, help='orthographic review draft')
     foundation.add_argument('--alignment', type=Path, required=True, help='wall-alignment.json from align-mesh-photo')
@@ -145,6 +164,12 @@ def main():
             from .edge_review import review_edges
             review_edges(args.directory, args.mesh, args.out, selected=args.select, views=args.view,
                          scan_path=args.from_scan)
+        elif args.command == 'review-outline':
+            from .outline_review import review_outline
+            review_outline(args.directory, args.mesh, args.out)
+        elif args.command == 'review-components':
+            from .component_review import review_components
+            review_components(args.directory, args.mesh, args.out, selected=args.select, scan_path=args.from_scan)
         elif args.command == 'voxelize':
             try:
                 from .floor import FloorPlan
@@ -153,7 +178,8 @@ def main():
                               if args.floor_plan else None)
                 write_review(args.mesh, args.out, photo=args.photo, clay=args.clay,
                              extent=args.extent, front_yaw=args.front_yaw, regularize_posts=args.straighten_posts,
-                             floor_plan=floor_plan)
+                             floor_plan=floor_plan, detail_reference=args.detail_reference,
+                             wall_reference=args.wall_reference)
             except ImportError:
                 raise ValueError('GLB 변환 의존성을 설치해 주세요 (pip install -e ".[mesh]").') from None
         elif args.command == 'generate-mesh':
@@ -169,6 +195,13 @@ def main():
             try:
                 from .window_projection import project_mesh_windows
                 project_mesh_windows(args.directory, args.alignment, args.out, evidence=args.photo_features)
+            except ImportError:
+                raise ValueError('GLB 변환 의존성을 설치해 주세요 (pip install -e ".[mesh]").') from None
+        elif args.command == 'glb-windows':
+            try:
+                from .glb_windows import review_glb_windows
+                review_glb_windows(args.mesh, args.out, photo=args.photo, windows=args.windows,
+                                   extent=args.extent, front_yaw=args.front_yaw)
             except ImportError:
                 raise ValueError('GLB 변환 의존성을 설치해 주세요 (pip install -e ".[mesh]").') from None
         elif args.command == 'level-mesh-foundation':

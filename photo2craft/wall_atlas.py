@@ -36,13 +36,13 @@ class WallPatch:
 def plane_seeds(raw, face, size):
     centers, fits = plane_samples(raw, face.axis, int(face.high), size, radius=1)
     seeds = []
+    # Assign oblique walls to the view that faces them most directly.
+    slope_limit = {0: np.nextafter(1., 0.), 1: 1.65, 2: 1}[face.axis]
     for group in coherent_patches(centers, fits):
         points = centers[group]
         if len(points) < 8 or min(np.ptp(points, axis=0)) < 1:
             continue
         plane = patch_fit(points, raw[tuple(points.T)], fits[group])
-        # Give slanted walls to the view with the most direct sight line.
-        slope_limit = 1 if face.axis == 2 else np.nextafter(1., 0.)
         if plane is not None and np.max(np.abs(plane[:2])) <= slope_limit:
             seeds.append((points, plane))
     return sorted(seeds, key=lambda seed: (-len(seed[0]), min(map(tuple, seed[0]))))
@@ -120,7 +120,7 @@ def join_touching_planes(labels, seeds, levels):
         yield region
 
 
-def bridge_occluded_patches(regions, levels, high):
+def bridge_occluded_patches(regions, levels, high, *, max_gap=2):
     """Join similar-depth wall fragments separated by a narrow nearer object."""
     merged = []
     for region in regions:
@@ -133,7 +133,7 @@ def bridge_occluded_patches(regions, levels, high):
             gap = right[0] - left[1] - 1
             top, bottom = max(rows.min(), ys.min()), min(rows.max(), ys.max())
             row_overlap = bottom - top + 1
-            if not (1 <= gap <= 2 and row_overlap >= .65 * min(np.ptp(rows) + 1, np.ptp(ys) + 1)
+            if not (1 <= gap <= max_gap and row_overlap >= .65 * min(np.ptp(rows) + 1, np.ptp(ys) + 1)
                     and abs(depth - other_depth) <= 1):
                 continue
             between = levels[top:bottom + 1, left[1] + 1:right[0]]
@@ -147,26 +147,30 @@ def bridge_occluded_patches(regions, levels, high):
     return merged
 
 
+def visible_plane_patches(occupied, depths, face):
+    raw = depths[face.axis][int(face.high)]
+    raw_levels = exposed_levels(occupied, face.axis, int(face.high))
+    levels = face.screen(raw_levels)
+    seeds = plane_seeds(raw, face, occupied.shape)
+    labelled = grow_planes(raw, seeds)
+    masks = []
+    for region in join_touching_planes(labelled, seeds, raw_levels):
+        mask = face.screen(region) & (levels >= 0)
+        rows, cols = np.nonzero(mask)
+        if len(rows) >= 14 and min(np.ptp(rows), np.ptp(cols)) >= 2:
+            masks.append(mask)
+    if face.axis != 1:
+        masks = bridge_occluded_patches(masks, levels, face.high)
+    masks.sort(key=lambda mask: (-int(mask.sum()), tuple(np.argwhere(mask)[0])))
+    for mask in masks:
+        rows, cols = np.nonzero(mask)
+        yield mask, face.cells(rows, cols, levels[rows, cols], occupied.shape)
+
+
 def detect_walls(occupied, depths):
     walls = []
     for direction in FACADES:
-        face = FACES[direction]
-        raw = depths[face.axis][int(face.high)]
-        raw_levels = exposed_levels(occupied, face.axis, int(face.high))
-        levels = face.screen(raw_levels)
-        seeds = plane_seeds(raw, face, occupied.shape)
-        labelled = grow_planes(raw, seeds)
-        masks = []
-        for region in join_touching_planes(labelled, seeds, raw_levels):
-            mask = face.screen(region) & (levels >= 0)
-            rows, cols = np.nonzero(mask)
-            if len(rows) >= 14 and min(np.ptp(rows), np.ptp(cols)) >= 2:
-                masks.append(mask)
-        masks = bridge_occluded_patches(masks, levels, face.high)
-        masks.sort(key=lambda mask: (-int(mask.sum()), tuple(np.argwhere(mask)[0])))
-        for mask in masks:
-            rows, cols = np.nonzero(mask)
-            cells = face.cells(rows, cols, levels[rows, cols], occupied.shape)
+        for mask, cells in visible_plane_patches(occupied, depths, FACES[direction]):
             walls.append(WallPatch(len(walls) + 1, direction, cells, mask))
     return walls
 

@@ -1,6 +1,30 @@
 import pytest
 
 
+def test_hollow_interior_keeps_the_shell_aperture_and_locked_cells():
+    np = pytest.importorskip('numpy')
+    from photo2craft.surfaces import exposed_levels, hollow_interior
+    from photo2craft.topology import keeps_connections
+
+    draft = np.zeros((11, 9, 10), dtype=bool)
+    draft[2:9, 1:8, 1:9] = True
+    draft[4:6, 2:5, 1:9] = False
+    depths = {axis: (exposed_levels(draft, axis, 0) + .1, exposed_levels(draft, axis, 1) + .9)
+              for axis in range(3)}
+    locked = np.zeros_like(draft)
+    locked[7, 5, 4] = True
+
+    hollow = hollow_interior(draft, depths, locked)
+
+    assert not hollow[7, 5, 5]
+    assert hollow[7, 5, 4]
+    assert not hollow[4:6, 2:5, 1:9].any()
+    assert keeps_connections(draft, hollow, allow_discard=True)
+    for axis in range(3):
+        for side in (0, 1):
+            np.testing.assert_array_equal(exposed_levels(hollow, axis, side), exposed_levels(draft, axis, side))
+
+
 def test_reviewed_roof_correction_smooths_the_plane_without_crossing_a_step():
     np = pytest.importorskip('numpy')
     from photo2craft.refine import apply_regions, surface_regions
@@ -88,6 +112,31 @@ def test_wall_footing_fills_a_short_gap_and_keeps_a_raised_slab():
     expected = occupied.copy()
     expected[11, 1:3, 9:12] = True
     np.testing.assert_array_equal(result, expected)
+
+
+def test_sloping_wall_footing_uses_the_shared_base_and_preserves_an_opening():
+    np = pytest.importorskip('numpy')
+    from photo2craft.surfaces import exposed_levels, fill_wall_footings
+
+    occupied = np.zeros((20, 12, 20), dtype=bool)
+    for index in range(1, 19):
+        base = (index - 1) // 6 + 1
+        occupied[index, base:9, 1] = True
+        occupied[1, base:9, index] = True
+    occupied[3:20, :9, 19] = True
+    occupied[19, :9, 3:20] = True
+    occupied[2:4, 3:9, 18] = True
+    occupied[18, 3:9, 2:4] = True
+    excluded = np.zeros_like(occupied)
+    excluded[15, :3, 1] = True
+    depth = np.where(occupied.any(axis=1), occupied.argmax(axis=1) + .2, np.inf)
+
+    result = fill_wall_footings(occupied, depth, excluded=excluded)
+    bottom = exposed_levels(result, 1, 0)
+
+    assert bottom[16, 1] == bottom[1, 16] == 0
+    assert bottom[15, 1] == 3
+    assert not result[7:14, :, 7:14].any()
 
 
 def test_surface_alignment_respects_a_block_already_removed_by_clay():
